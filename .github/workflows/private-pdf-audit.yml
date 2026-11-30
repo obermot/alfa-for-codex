@@ -1,0 +1,71 @@
+name: Private PDF geometry audit
+on:
+  push:
+    branches: [pdf-audit-20261130]
+    paths: ['.github/workflows/private-pdf-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: obermot/nezabudka-for-codex
+          ref: b820338ccd7c75e1d95e7831fe85969515c9b20f
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          persist-credentials: false
+          path: source
+          sparse-checkout: |
+            зкраны для программирования.pdf
+            зкраны для программирования тёмная темаcdr.pdf
+          sparse-checkout-cone-mode: false
+      - name: Install PDF reader
+        run: python3 -m pip install --quiet pymupdf==1.26.7
+      - name: Verify and extract locally
+        shell: python
+        run: |
+          import hashlib, json, pathlib, fitz
+          masters = [
+              ("light", "зкраны для программирования.pdf", "7f4f92c2aeeea73fe8fff5763f1c5e6868980c91aa25838c0abc2ce75f519172"),
+              ("dark", "зкраны для программирования тёмная темаcdr.pdf", "783fe98fe353807436f1d15ee295924b6f65cc04f10362e9716e5fcbfb2b6199")]
+          report = {}
+          for theme, name, expected in masters:
+              path = pathlib.Path("source") / name
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == expected, "Master hash mismatch"
+              with fitz.open(path) as doc:
+                  assert len(doc) == 92, "Page count mismatch"
+                  report[theme] = {}
+                  for index in range(62,77):
+                      page = doc[index]
+                      scale = 1080 / page.rect.width
+                      rect = lambda r: [round(float(v)*scale,3) for v in r]
+                      report[theme][str(index+1)] = {
+                          "page": rect(page.rect),
+                          "drawings": [{"rect": rect(d["rect"]), "type": d["type"], "fill": d.get("fill")} for d in page.get_drawings()],
+                          "text": [{"text": line["spans"][0]["text"] if len(line["spans"])==1 else "".join(s["text"] for s in line["spans"]), "rect": rect(line["bbox"])} for block in page.get_text("dict")["blocks"] if block["type"]==0 for line in block["lines"]]}
+          pathlib.Path("geometry.json").write_text(json.dumps(report,ensure_ascii=False),encoding="utf-8")
+          print("Both masters verified; geometry extracted.")
+      - name: Return report to private repository
+        env:
+          SOURCE_TOKEN: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+        shell: python
+        run: |
+          import urllib.request, json, base64, os, pathlib, urllib.error
+          url="https://api.github.com/repos/obermot/nezabudka-for-codex/contents/docs/diagnostics-audit-025/pdf92-geometry.json"
+          branch="assistant/feedback-025-20261130"
+          headers={"Authorization":"Bearer "+os.environ["SOURCE_TOKEN"],"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
+          payload={"branch":branch,"message":"[skip ci] Verified original PDF92 geometry audit","content":base64.b64encode(pathlib.Path("geometry.json").read_bytes()).decode()}
+          try:
+              with urllib.request.urlopen(urllib.request.Request(url+"?ref="+branch,headers=headers)) as response:
+                  payload["sha"]=json.load(response)["sha"]
+          except urllib.error.HTTPError as e:
+              if e.code!=404: raise RuntimeError("Private report lookup failed: "+str(e.code)) from None
+          try:
+              with urllib.request.urlopen(urllib.request.Request(url,data=json.dumps(payload).encode(),headers={**headers,"Content-Type":"application/json"},method="PUT")) as response:
+                  assert response.status in (200,201)
+          except urllib.error.HTTPError as e:
+              raise RuntimeError("Private report write failed: "+str(e.code)) from None
+          print("Private report saved.")
