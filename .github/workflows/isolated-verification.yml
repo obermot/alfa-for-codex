@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          gradle :app:testDebugUnitTest --tests '*DiagnosticApplicationFailureIsolationTest' --no-daemon --console=plain >/tmp/private-verify.log 2>&1
+          gradle :app:testDebugUnitTest --tests '*Diagnostic*Test' --tests '*FinalAlarmRegistrationRepairTest' --tests '*FinalDuplicateEventRepairTest' --tests '*FinalBackupArchiveTest' --tests '*FinalHealthCenterTest' --tests '*AlarmChainTest' --tests '*FinalReminderServiceScheduleSafetyTest' --tests '*FinalDatabaseMigrationContractTest' --tests '*FinalDatabaseV4UpgradeTest' :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest --continue --no-daemon --console=plain >/tmp/private-verify.log 2>&1
           status=$?
           echo "$status" >/tmp/private-exit
           exit "$status"
