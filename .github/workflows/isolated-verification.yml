@@ -1,4 +1,4 @@
-name: Isolated Android verification
+name: Isolated diagnostic and reminderdata verification
 on:
   push:
     branches: [diagnostic-compile-20261204]
@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          gradle :app:testDebugUnitTest --tests '*Diagnostic*Test' --tests '*FinalAlarmRegistrationRepairTest' --tests '*FinalDuplicateEventRepairTest' --tests '*FinalBackupArchiveTest' --tests '*FinalHealthCenterTest' --tests '*AlarmChainTest' --tests '*FinalReminderServiceScheduleSafetyTest' --no-daemon --console=plain >/tmp/private-verify.log 2>&1
+          gradle :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest --continue --no-daemon --console=plain >/tmp/private-verify.log 2>&1
           status=$?
           echo "$status" >/tmp/private-exit
           exit "$status"
@@ -49,9 +49,9 @@ jobs:
           log=p.read_text(errors='replace') if p.exists() else ''
           def digest(s): return hashlib.sha256(s.encode()).hexdigest()
           suites=[]
-          for f in sorted(pathlib.Path('source/app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')):
+          for f in sorted(list(pathlib.Path('source/diagnostics/build/test-results/testDebugUnitTest').glob('TEST-*.xml')) + list(pathlib.Path('source/reminderdata/build/test-results/testDebugUnitTest').glob('TEST-*.xml'))):
               root=ET.parse(f).getroot()
-              suites.append(dict(id=digest(root.get('name','')),**{k:int(root.get(k,0)) for k in ['tests','failures','errors','skipped']},failed_cases=[digest(c.get('classname','')+'.'+c.get('name','')) for c in root.findall('testcase') if c.find('failure') is not None or c.find('error') is not None]))
+              suites.append(dict(module=f.parts[1],id=digest(root.get('name','')),**{k:int(root.get(k,0)) for k in ['tests','failures','errors','skipped']},failed_cases=[digest(c.get('classname','')+'.'+c.get('name','')) for c in root.findall('testcase') if c.find('failure') is not None or c.find('error') is not None]))
           categories=['Unresolved reference','Type mismatch','Cannot infer','Overload resolution ambiguity','No value passed','Argument type mismatch','Return type mismatch','Suspend function','Compilation error','No tests found','Could not resolve','OutOfMemoryError']
           errors=[]
           for line in log.splitlines():
