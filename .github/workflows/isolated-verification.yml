@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 7f7d5b7a126d443f79e227c33bc0eb1bdb5f5276
+          ref: 97924489b86717b7bc632bdf49895eff06db60de
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           path: source
