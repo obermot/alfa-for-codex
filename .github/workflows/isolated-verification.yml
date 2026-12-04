@@ -59,7 +59,7 @@ jobs:
                   if err is None: continue
                   cls=case.get('classname','')
                   if not cls: continue
-                  frames=re.findall(r'\bat '+re.escape(cls)+r'\.[^\s(]+\(([^\s():]+\.kt):(\d+)\)',err.text or '')
+                  frames=re.findall(r'\bat '+re.escape(cls)+r'(?:\$[^\s.(]+)*\.[^\s(]+\(([^\s():]+\.kt):(\d+)\)',err.text or '')
                   kind=err.get('type','')
                   allowed=['java.lang.AssertionError','java.lang.IllegalStateException','kotlinx.coroutines.TimeoutCancellationException','java.lang.NullPointerException','java.lang.IllegalArgumentException']
                   failure_locations.append(dict(case_id=digest(cls+'.'+case.get('name','')),kind=kind if kind in allowed else 'OTHER',frames=[dict(file_id=digest(name),line=int(line)) for name,line in frames[:5]]))
