@@ -1,0 +1,63 @@
+name: Isolated Android verification
+on:
+  push:
+    branches: [diagnostic-compile-20261204]
+    paths: ['.github/workflows/isolated-verification.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: obermot/nezabudka-for-codex
+          ref: d11b76e5541892710e887c0f527e4077c391a0b7
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-disabled: true
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0 build-tools;36.0.0'
+      - name: Compile and run selected tests privately
+        id: verify
+        working-directory: source
+        shell: bash
+        run: |
+          set +e
+          gradle :app:testDebugUnitTest --tests '*Diagnostic*Test' --tests '*FinalAlarmRegistrationRepairTest' --tests '*FinalDuplicateEventRepairTest' --tests '*FinalBackupArchiveTest' --tests '*FinalHealthCenterTest' --tests '*AlarmChainTest' --tests '*FinalReminderServiceScheduleSafetyTest' --no-daemon --console=plain >/tmp/private-verify.log 2>&1
+          status=$?
+          echo "$status" >/tmp/private-exit
+          exit "$status"
+      - name: Return evidence exclusively to private repository
+        if: always()
+        env:
+          SOURCE_TOKEN: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          OUTCOME: ${{ steps.verify.outcome }}
+        shell: python
+        run: |
+          import pathlib, json, os, base64, urllib.request, urllib.error, xml.etree.ElementTree as ET
+          p=pathlib.Path('/tmp/private-verify.log')
+          log=p.read_text(errors='replace') if p.exists() else ''
+          suites=[]
+          for f in sorted(pathlib.Path('source/app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')):
+              root=ET.parse(f).getroot()
+              suites.append(dict(name=root.get('name'),**{k:int(root.get(k,0)) for k in ['tests','failures','errors','skipped']},failed_cases=[dict(name=c.get('name'),detail=(e.text or '')[:4000]) for c in root.findall('testcase') for e in list(c.findall('failure'))+list(c.findall('error'))]))
+          report=dict(source='d11b76e5541892710e887c0f527e4077c391a0b7',outcome=os.environ['OUTCOME'],log_tail=log[-30000:],errors=[l for l in log.splitlines() if l.startswith('e:') or 'FAILED' in l][:100],suites=suites,totals={k:sum(s[k] for s in suites) for k in ['tests','failures','errors','skipped']})
+          url='https://api.github.com/repos/obermot/nezabudka-for-codex/contents/docs/integration-diagnostics-20261129/alpha-regression-'+os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']+'.json'
+          payload=dict(branch='assistant/diagnostic-reconnect-ci-20261204',message='[skip ci] Private verification evidence',content=base64.b64encode(json.dumps(report).encode()).decode())
+          try:
+              with urllib.request.urlopen(urllib.request.Request(url,data=json.dumps(payload).encode(),headers={'Authorization':'Bearer '+os.environ['SOURCE_TOKEN'],'Accept':'application/vnd.github+json','Content-Type':'application/json'},method='PUT')) as response:
+                  assert response.status==201
+          except urllib.error.HTTPError as e:
+              raise RuntimeError('Private evidence delivery failed: '+str(e.code)) from None
+          print('Private evidence saved.')
