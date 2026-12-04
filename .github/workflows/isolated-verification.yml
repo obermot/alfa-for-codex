@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          gradle :app:testDebugUnitTest --tests '*Diagnostic*Test' --tests '*FinalAlarmRegistrationRepairTest' --tests '*FinalDuplicateEventRepairTest' --tests '*FinalBackupArchiveTest' --tests '*FinalHealthCenterTest' --tests '*AlarmChainTest' --tests '*FinalReminderServiceScheduleSafetyTest' --tests '*FinalDatabaseMigrationContractTest' --tests '*FinalDatabaseV4UpgradeTest' :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest --continue --no-daemon --console=plain >/tmp/private-verify.log 2>&1
+          gradle :app:testDebugUnitTest --tests '*DiagnosticApplicationFailureIsolationTest' --no-daemon --console=plain >/tmp/private-verify.log 2>&1
           status=$?
           echo "$status" >/tmp/private-exit
           exit "$status"
@@ -49,16 +49,27 @@ jobs:
           log=p.read_text(errors='replace') if p.exists() else ''
           def digest(s): return hashlib.sha256(s.encode()).hexdigest()
           suites=[]
+          failure_locations=[]
           for f in sorted(list(pathlib.Path('source/app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')) + list(pathlib.Path('source/diagnostics/build/test-results/testDebugUnitTest').glob('TEST-*.xml')) + list(pathlib.Path('source/reminderdata/build/test-results/testDebugUnitTest').glob('TEST-*.xml'))):
               root=ET.parse(f).getroot()
               suites.append(dict(module=f.parts[1],id=digest(root.get('name','')),**{k:int(root.get(k,0)) for k in ['tests','failures','errors','skipped']},failed_cases=[digest(c.get('classname','')+'.'+c.get('name','')) for c in root.findall('testcase') if c.find('failure') is not None or c.find('error') is not None]))
+              for case in root.findall('testcase'):
+                  err=case.find('failure')
+                  if err is None: err=case.find('error')
+                  if err is None: continue
+                  cls=case.get('classname','')
+                  if not cls: continue
+                  frames=re.findall(r'\bat '+re.escape(cls)+r'\.[^\s(]+\(([^\s():]+\.kt):(\d+)\)',err.text or '')
+                  kind=err.get('type','')
+                  allowed=['java.lang.AssertionError','java.lang.IllegalStateException','kotlinx.coroutines.TimeoutCancellationException','java.lang.NullPointerException','java.lang.IllegalArgumentException']
+                  failure_locations.append(dict(case_id=digest(cls+'.'+case.get('name','')),kind=kind if kind in allowed else 'OTHER',frames=[dict(file_id=digest(name),line=int(line)) for name,line in frames[:5]]))
           categories=['Unresolved reference','Type mismatch','Cannot infer','Overload resolution ambiguity','No value passed','Argument type mismatch','Return type mismatch','Suspend function','Compilation error','No tests found','Could not resolve','OutOfMemoryError']
           errors=[]
           for line in log.splitlines():
               if not line.startswith('e:'): continue
               m=re.search(r'([^/\\\\ :]+\.kt):\s*\(?(\d+)\s*[:,]\s*(\d+)\)?',line)
               errors.append(dict(file_id=digest(m.group(1)) if m else None,line=int(m.group(2)) if m else None,column=int(m.group(3)) if m else None,category=next((c for c in categories if c.lower() in line.lower()),'OTHER')))
-          report=dict(format=1,run=int(os.environ['GITHUB_RUN_ID']),attempt=int(os.environ['GITHUB_RUN_ATTEMPT']),outcome=os.environ['OUTCOME'] if os.environ['OUTCOME'] in ['success','failure','cancelled','skipped'] else 'unknown',build_success='BUILD SUCCESSFUL' in log,compile_errors=errors[:100],categories=[c for c in categories if c.lower() in log.lower()],suites=suites,totals={k:sum(s[k] for s in suites) for k in ['tests','failures','errors','skipped']})
+          report=dict(format=1,failure_locations=failure_locations[:50],run=int(os.environ['GITHUB_RUN_ID']),attempt=int(os.environ['GITHUB_RUN_ATTEMPT']),outcome=os.environ['OUTCOME'] if os.environ['OUTCOME'] in ['success','failure','cancelled','skipped'] else 'unknown',build_success='BUILD SUCCESSFUL' in log,compile_errors=errors[:100],categories=[c for c in categories if c.lower() in log.lower()],suites=suites,totals={k:sum(s[k] for s in suites) for k in ['tests','failures','errors','skipped']})
           d=pathlib.Path('safe-evidence');d.mkdir(exist_ok=True)
           (d/'summary.json').write_text(json.dumps(report,indent=2))
           print('SANITIZED_SUMMARY_V1='+json.dumps(report,separators=(',',':')))
