@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 97924489b86717b7bc632bdf49895eff06db60de
+          ref: d145b691e4496b67de38706d8e950d35e76cc469
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           path: source
@@ -56,7 +56,7 @@ jobs:
           errors=[]
           for line in log.splitlines():
               if not line.startswith('e:'): continue
-              m=re.search(r'([^/\\\\ :]+\\.kt):(\\d+):(\\d+)',line)
+              m=re.search(r'([^/\\\\ :]+\.kt):\s*\(?(\d+)\s*[:,]\s*(\d+)\)?',line)
               errors.append(dict(file_id=digest(m.group(1)) if m else None,line=int(m.group(2)) if m else None,column=int(m.group(3)) if m else None,category=next((c for c in categories if c.lower() in line.lower()),'OTHER')))
           report=dict(format=1,run=int(os.environ['GITHUB_RUN_ID']),attempt=int(os.environ['GITHUB_RUN_ATTEMPT']),outcome=os.environ['OUTCOME'] if os.environ['OUTCOME'] in ['success','failure','cancelled','skipped'] else 'unknown',build_success='BUILD SUCCESSFUL' in log,compile_errors=errors[:100],categories=[c for c in categories if c.lower() in log.lower()],suites=suites,totals={k:sum(s[k] for s in suites) for k in ['tests','failures','errors','skipped']})
           d=pathlib.Path('safe-evidence');d.mkdir(exist_ok=True)
