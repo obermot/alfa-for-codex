@@ -22,6 +22,21 @@ def elf_sections(data, raw=False):
 
 def sha(path):
     with pathlib.Path(path).open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+def download_aar(spec,destination):
+    attempts=[]
+    for url in [spec['url'],*spec.get('mirrors',[])]:
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(url,timeout=60) as response,destination.open('wb') as output:
+                    while block:=response.read(1024*1024):output.write(block)
+                if sha(destination)!=spec['sha256']:raise ValueError('Vendor AAR checksum mismatch')
+                attempts.append({'url':url,'result':'verified exact SHA256'})
+                return {'url':url,'attempts':attempts}
+            except urllib.error.HTTPError as error:
+                attempts.append({'url':url,'status':error.code})
+                if error.code not in (429,502,503,504):raise
+                if attempt < 2:time.sleep(10*(attempt+1))
+    raise OSError('All explicitly listed public AAR repositories returned transient errors: '+repr(attempts))
 def run(args,**kw):return subprocess.run(args,check=True,**kw)
 def checkout(spec,target):
     run(['git','init','--quiet',str(target)])
@@ -37,6 +52,10 @@ def main():
     work=pathlib.Path(a.work).resolve();work.mkdir(parents=True,exist_ok=True)
     report={'abi':a.abi,'status':'NOT_RUN','source_pins':lock,'scope':'Native-library provenance comparison only; no Nezabudka code, APK, model or credential; no admission inferred from build success.'}
     try:
+        aar=work/'vendor.aar'
+        report['vendor_download']=download_aar(lock['vendor_aar'],aar)
+        with zipfile.ZipFile(aar) as z:vendor=z.read('jni/'+a.abi+'/libvosk.so')
+        report['vendor_native_sha256']=hashlib.sha256(vendor).hexdigest()
         sdk=pathlib.Path(os.environ.get('ANDROID_SDK_ROOT') or os.environ['ANDROID_HOME'])
         ndk=sdk/'ndk'/lock['ndk'];manager=sdk/'cmdline-tools/latest/bin/sdkmanager'
         if not ndk.is_dir():run([str(manager),'ndk;'+lock['ndk']])
@@ -102,18 +121,6 @@ audit_checkout() {
         text='# Modified audit driver: source pins/one ABI/job bound/fail-fast; library sources unmodified.\n'+text
         modified=recipe.with_name('build-vosk-audit.sh');modified.write_text(text)
         report['driver_sha256']=sha(modified)
-        aar=work/'vendor.aar'
-        for attempt in range(3):
-            try:
-                with urllib.request.urlopen(lock['vendor_aar']['url'],timeout=60) as response,aar.open('wb') as output:
-                    while block:=response.read(1024*1024):output.write(block)
-                break
-            except urllib.error.HTTPError as error:
-                if error.code not in (429,502,503,504) or attempt == 2:raise
-                time.sleep(10*(attempt+1))
-        if sha(aar)!=lock['vendor_aar']['sha256']:raise ValueError('Vendor AAR checksum mismatch')
-        with zipfile.ZipFile(aar) as z:vendor=z.read('jni/'+a.abi+'/libvosk.so')
-        report['vendor_native_sha256']=hashlib.sha256(vendor).hexdigest()
         env=dict(os.environ,ANDROID_NDK_HOME=str(ndk),VOSK_AUDIT_ABI=a.abi,VOSK_AUDIT_SOURCE=str(source),VOSK_AUDIT_KALDI_FULL_HISTORY='1' if a.kaldi_full_history else '0')
         run(['bash','-n',str(modified)])
         run(['bash',str(modified)],cwd=recipe.parent,env=env)
