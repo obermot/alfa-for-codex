@@ -52,6 +52,13 @@ audit_checkout() {
             if text.count(needle)!=1:raise ValueError('Unexpected clone command: '+name)
             spec=lock[name];text=text.replace(needle,f'audit_checkout "{spec["url"]}" "{spec["commit"]}" "{target}"')
         text=text.replace('-j 8','-j 2')
+        # Vosk's final link consumes libopenblas.a, never the unused shared library.
+        # Build that static target explicitly; clang19 rejects upstream's unprototyped
+        # linktest.c for the unrelated shared-library verification executable.
+        text=text.replace('make -C OpenBLAS TARGET=', 'make -C OpenBLAS NO_SHARED=1 TARGET=')
+        text=text.replace('make -C OpenBLAS install PREFIX=', 'make -C OpenBLAS NO_SHARED=1 install PREFIX=')
+        report['driver_changes']=['pin clones','one selected ABI','bounded make jobs','fail fast','static-only OpenBLAS, matching Vosk archive linkage']
+        report['build_tools']={'cmake':subprocess.check_output(['cmake','--version'],text=True),'make':subprocess.check_output(['make','--version'],text=True).splitlines()[0]}
         text='# Modified audit driver: source pins/one ABI/job bound/fail-fast; library sources unmodified.\n'+text
         modified=recipe.with_name('build-vosk-audit.sh');modified.write_text(text)
         report['driver_sha256']=sha(modified)
