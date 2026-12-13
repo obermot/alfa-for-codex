@@ -1,5 +1,5 @@
 """Reproduce one public Vosk native ABI; emit hashes, never APKs or binary artifacts."""
-import argparse,hashlib,json,os,pathlib,subprocess,sys,urllib.request,zipfile
+import argparse,hashlib,json,os,pathlib,subprocess,sys,time,urllib.error,urllib.request,zipfile
 
 def sha(path):
     with pathlib.Path(path).open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
@@ -63,8 +63,14 @@ audit_checkout() {
         modified=recipe.with_name('build-vosk-audit.sh');modified.write_text(text)
         report['driver_sha256']=sha(modified)
         aar=work/'vendor.aar'
-        with urllib.request.urlopen(lock['vendor_aar']['url'],timeout=60) as response,aar.open('wb') as output:
-            while block:=response.read(1024*1024):output.write(block)
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(lock['vendor_aar']['url'],timeout=60) as response,aar.open('wb') as output:
+                    while block:=response.read(1024*1024):output.write(block)
+                break
+            except urllib.error.HTTPError as error:
+                if error.code not in (429,502,503,504) or attempt == 2:raise
+                time.sleep(10*(attempt+1))
         if sha(aar)!=lock['vendor_aar']['sha256']:raise ValueError('Vendor AAR checksum mismatch')
         with zipfile.ZipFile(aar) as z:vendor=z.read('jni/'+a.abi+'/libvosk.so')
         report['vendor_native_sha256']=hashlib.sha256(vendor).hexdigest()
