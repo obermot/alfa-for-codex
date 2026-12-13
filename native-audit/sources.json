@@ -1,0 +1,11 @@
+{
+  "vosk": {"url":"https://github.com/alphacep/vosk-api.git","commit":"625e44c62607a3b48fec6d72a30118448909e83f"},
+  "kaldi": {"url":"https://github.com/alphacep/kaldi.git","commit":"8b7fecf92b329b7253d9d1cd97898c8b13f9aef3"},
+  "openfst": {"url":"https://github.com/alphacep/openfst.git","commit":"18e94e63870ebcf79ebb42b7035cd3cb626ec090"},
+  "openblas": {"url":"https://github.com/OpenMathLib/OpenBLAS.git","commit":"0b678b19dc03f2a999d6e038814c4c50b9640a4e"},
+  "clapack": {"url":"https://github.com/alphacep/clapack.git","commit":"f4e1647de96343fb20eea08a9d4f0e0d04c31c51"},
+  "ndk":"28.2.13676358",
+  "vendor_aar":{"url":"https://repo.maven.apache.org/maven2/com/alphacephei/vosk-android/0.3.75/vosk-android-0.3.75.aar","sha256":"ab2f8b91ac8051561aa325546b35fed9a68b36b8121bac5c6fb927525c4adfad"},
+  "original_recipe_sha256":"3fbed7493cabaca28e7a514b59bc09d19b58c42970fec0f76b9b47afdaa4bc32",
+  "status":"candidate pins; not confirmed original published native inputs"
+}

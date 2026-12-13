@@ -1,53 +1,37 @@
+name: Vosk public native provenance experiment
 
-name: Nezabudka Android Build
-
-on:
+"on":
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-
+  native-provenance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64, x86]
     steps:
-      - name: Checkout private Nezabudka source
-        uses: actions/checkout@v4
-        with:
-          repository: obermot/nezabudka-for-codex
-          ref: 140fb1cf91afc83f4d2f74eee6cad734ace3866c
-          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
-          persist-credentials: false
-
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Use preinstalled Android SDK
+      - name: Fetch this exact public audit harness
+        shell: bash
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          test -d "$ANDROID_HOME"
-          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.13'
-
-      - name: Compile Kotlin
-        run: gradle :app:compileDebugKotlin --stacktrace
-
-      - name: Build debug APK
-        run: gradle :app:assembleDebug --stacktrace
-
-      - name: Save APK for 30 days
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nezabudka-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          retention-days: 30
-          if-no-files-found: error
+          set -euo pipefail
+          VOSK_AUDIT_INPUTS="$RUNNER_TEMP/vosk-audit-inputs"
+          git init --quiet "$VOSK_AUDIT_INPUTS"
+          git -C "$VOSK_AUDIT_INPUTS" remote add origin https://github.com/obermot/alfa-for-codex.git
+          git -C "$VOSK_AUDIT_INPUTS" fetch --depth=1 origin "$GITHUB_SHA"
+          git -C "$VOSK_AUDIT_INPUTS" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$VOSK_AUDIT_INPUTS" rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Compile pinned public Vosk sources and compare native bytes
+        shell: bash
+        env:
+          VOSK_AUDIT_ABI: ${{ matrix.abi }}
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/vosk-audit-inputs/native-audit/reproduce.py" \
+            --abi "$VOSK_AUDIT_ABI" --work "$RUNNER_TEMP/vosk-native-$VOSK_AUDIT_ABI"
+# Intentionally no APK, private checkout/token, external action, artifact/cache upload or binary publication.
