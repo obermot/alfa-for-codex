@@ -109,14 +109,24 @@ audit_checkout() {
         if a.map_vendor_paths:
             # Vendor ELF contains exactly this build prefix in __FILE__ strings.
             # Map diagnostic paths, never source code or numerical/recognition flags.
-            flag='-ffile-prefix-map=${VOSK_AUDIT_SOURCE:?}=/home/shmyrev/travis/vosk-api -ffile-prefix-map=../../include/fst/extensions/ngram/=./../../include/fst/extensions/ngram/'
+            flag='-ffile-prefix-map=${VOSK_AUDIT_SOURCE:?}=/home/shmyrev/travis/vosk-api -fno-file-reproducible'
             needle='-O3 -DFST_NO_DYNAMIC_LINKING'
             if text.count(needle)!=2:raise ValueError('Unexpected OpenFst/Kaldi flags')
             text=text.replace(needle,needle+' '+flag)
             needle='    CXX=$CXX \\\n'
             if text.count(needle)!=1:raise ValueError('Unexpected Vosk compiler argument')
             text=text.replace(needle,needle+'    EXTRA_CFLAGS="'+flag+'" \\\n')
-            report['driver_changes'].append('map embedded diagnostic source paths to observed absolute and OpenFst relative vendor prefixes')
+            report['driver_changes'].append('map absolute diagnostic prefix while preserving original relative __FILE__ spellings with -fno-file-reproducible')
+            probe=work/'macro-probe/src/extensions/ngram';probe.mkdir(parents=True)
+            header=work/'macro-probe/src/include/fst/extensions/ngram/probe.h';header.parent.mkdir(parents=True)
+            header.write_text('const char *probe_path = __FILE__;\n')
+            (probe/'probe.cc').write_text('#include <fst/extensions/ngram/probe.h>\n')
+            command=[str(clang.with_name('clang++')),'-E','-P','-I./../../include','probe.cc']
+            prefix='-ffile-prefix-map='+str(source)+'=/home/shmyrev/travis/vosk-api'
+            report['macro_path_preflight']={label:subprocess.check_output(command+flags,cwd=probe,text=True)
+                for label,flags in [('original',[]),('mapping_only',[prefix]),('mapping_preserve_relative',[prefix,'-fno-file-reproducible'])]}
+            if report['macro_path_preflight']['original']!=report['macro_path_preflight']['mapping_preserve_relative']:
+                raise ValueError('Diagnostic path preservation preflight failed')
         report['build_tools']={'cmake':subprocess.check_output(['cmake','--version'],text=True),'make':subprocess.check_output(['make','--version'],text=True).splitlines()[0]}
         text='# Modified audit driver: source pins/one ABI/job bound/fail-fast; library sources unmodified.\n'+text
         modified=recipe.with_name('build-vosk-audit.sh');modified.write_text(text)
@@ -130,6 +140,11 @@ audit_checkout() {
         report['elf_sections']={'vendor':elf_sections(vendor),'candidate':elf_sections(result.read_bytes())}
         report['differing_sections']=[name for name in set(report['elf_sections']['vendor'])|set(report['elf_sections']['candidate'])
             if report['elf_sections']['vendor'].get(name)!=report['elf_sections']['candidate'].get(name)]
+        report['allocated_sections_identical']=all(
+            report['elf_sections']['vendor'].get(name)==report['elf_sections']['candidate'].get(name)
+            for name in set(report['elf_sections']['vendor'])|set(report['elf_sections']['candidate'])
+            if ((report['elf_sections']['vendor'].get(name) or {}).get('flags',0) |
+                (report['elf_sections']['candidate'].get(name) or {}).get('flags',0)) & 2)
         # Public compiled strings only, not binary bytes/artifacts. Diagnose remaining
         # rodata differences without editing native output or weakening the comparison.
         vendor_strings=collections.Counter(re.findall(rb'[ -~]{4,}',elf_sections(vendor,raw=True)['.rodata']))
