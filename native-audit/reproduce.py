@@ -1,5 +1,21 @@
 """Reproduce one public Vosk native ABI; emit hashes, never APKs or binary artifacts."""
-import argparse,hashlib,json,os,pathlib,subprocess,sys,time,urllib.error,urllib.request,zipfile
+import argparse,hashlib,json,os,pathlib,struct,subprocess,sys,time,urllib.error,urllib.request,zipfile
+
+def elf_sections(data):
+    if data[:4]!=b'\x7fELF' or data[5]!=1:raise ValueError('Expected little-endian ELF')
+    wide=data[4]==2
+    header=struct.unpack_from('<16sHHIQQQIHHHHHH' if wide else '<16sHHIIIIIHHHHHH',data)
+    start,entry_size,count,names_index=header[6],header[11],header[12],header[13]
+    fmt='<IIQQQQIIQQ' if wide else '<IIIIIIIIII'
+    entries=[struct.unpack_from(fmt,data,start+i*entry_size) for i in range(count)]
+    strings=entries[names_index];names=data[strings[4]:strings[4]+strings[5]]
+    result={}
+    for section in entries:
+        name=names[section[0]:].split(b'\0',1)[0].decode('ascii')
+        if not name:continue
+        result[name]={'bytes':section[5],'address':section[3],'flags':section[2],
+            'sha256':None if section[1]==8 else hashlib.sha256(data[section[4]:section[4]+section[5]]).hexdigest()}
+    return result
 
 def sha(path):
     with pathlib.Path(path).open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
@@ -13,7 +29,7 @@ def checkout(spec,target):
     if actual!=spec['commit']:raise ValueError('Source pin mismatch')
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--abi',required=True,choices=['arm64-v8a','armeabi-v7a','x86_64','x86']);ap.add_argument('--work',required=True);a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--abi',required=True,choices=['arm64-v8a','armeabi-v7a','x86_64','x86']);ap.add_argument('--work',required=True);ap.add_argument('--map-vendor-paths',action='store_true');a=ap.parse_args()
     lock=json.loads(pathlib.Path(__file__).with_name('sources.json').read_text())
     work=pathlib.Path(a.work).resolve();work.mkdir(parents=True,exist_ok=True)
     report={'abi':a.abi,'status':'NOT_RUN','source_pins':lock,'scope':'Native-library provenance comparison only; no Nezabudka code, APK, model or credential; no admission inferred from build success.'}
@@ -58,6 +74,17 @@ audit_checkout() {
         text=text.replace('make -C OpenBLAS TARGET=', 'make -C OpenBLAS NO_SHARED=1 TARGET=')
         text=text.replace('make -C OpenBLAS install PREFIX=', 'make -C OpenBLAS NO_SHARED=1 install PREFIX=')
         report['driver_changes']=['pin clones','one selected ABI','bounded make jobs','fail fast','static-only OpenBLAS, matching Vosk archive linkage']
+        if a.map_vendor_paths:
+            # Vendor ELF contains exactly this build prefix in __FILE__ strings.
+            # Map diagnostic paths, never source code or numerical/recognition flags.
+            flag='-ffile-prefix-map=${VOSK_AUDIT_SOURCE:?}=/home/shmyrev/travis/vosk-api'
+            needle='-O3 -DFST_NO_DYNAMIC_LINKING'
+            if text.count(needle)!=2:raise ValueError('Unexpected OpenFst/Kaldi flags')
+            text=text.replace(needle,needle+' '+flag)
+            needle='    CXX=$CXX \\\n'
+            if text.count(needle)!=1:raise ValueError('Unexpected Vosk compiler argument')
+            text=text.replace(needle,needle+'    EXTRA_CFLAGS="'+flag+'" \\\n')
+            report['driver_changes'].append('map embedded diagnostic source paths to observed vendor prefix')
         report['build_tools']={'cmake':subprocess.check_output(['cmake','--version'],text=True),'make':subprocess.check_output(['make','--version'],text=True).splitlines()[0]}
         text='# Modified audit driver: source pins/one ABI/job bound/fail-fast; library sources unmodified.\n'+text
         modified=recipe.with_name('build-vosk-audit.sh');modified.write_text(text)
@@ -74,12 +101,15 @@ audit_checkout() {
         if sha(aar)!=lock['vendor_aar']['sha256']:raise ValueError('Vendor AAR checksum mismatch')
         with zipfile.ZipFile(aar) as z:vendor=z.read('jni/'+a.abi+'/libvosk.so')
         report['vendor_native_sha256']=hashlib.sha256(vendor).hexdigest()
-        env=dict(os.environ,ANDROID_NDK_HOME=str(ndk),VOSK_AUDIT_ABI=a.abi)
+        env=dict(os.environ,ANDROID_NDK_HOME=str(ndk),VOSK_AUDIT_ABI=a.abi,VOSK_AUDIT_SOURCE=str(source))
         run(['bash','-n',str(modified)])
         run(['bash',str(modified)],cwd=recipe.parent,env=env)
         result=recipe.parent/'src/main/jniLibs'/a.abi/'libvosk.so'
         report['candidate_native']={'sha256':sha(result),'bytes':result.stat().st_size}
         report['identical_to_vendor']=report['candidate_native']['sha256']==report['vendor_native_sha256']
+        report['elf_sections']={'vendor':elf_sections(vendor),'candidate':elf_sections(result.read_bytes())}
+        report['differing_sections']=[name for name in set(report['elf_sections']['vendor'])|set(report['elf_sections']['candidate'])
+            if report['elf_sections']['vendor'].get(name)!=report['elf_sections']['candidate'].get(name)]
         report['status']='BYTE_IDENTICAL' if report['identical_to_vendor'] else 'BUILD_SUCCEEDED_BYTES_DIFFER'
         report['elf_dynamic']=subprocess.check_output(['readelf','-d',str(result)],text=True)
         report['license_files']=[]

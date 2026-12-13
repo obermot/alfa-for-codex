@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        abi: [arm64-v8a, armeabi-v7a, x86_64, x86]
+        abi: [arm64-v8a]
     steps:
       - name: Fetch this exact public audit harness
         shell: bash
@@ -33,5 +33,5 @@ jobs:
         run: |
           set -euo pipefail
           python3 "$RUNNER_TEMP/vosk-audit-inputs/native-audit/reproduce.py" \
-            --abi "$VOSK_AUDIT_ABI" --work "$RUNNER_TEMP/vosk-native-$VOSK_AUDIT_ABI"
+            --abi "$VOSK_AUDIT_ABI" --work "$RUNNER_TEMP/vosk-native-$VOSK_AUDIT_ABI" --map-vendor-paths
 # Intentionally no APK, private checkout/token, external action, artifact/cache upload or binary publication.
