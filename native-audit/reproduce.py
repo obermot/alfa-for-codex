@@ -1,7 +1,7 @@
 """Reproduce one public Vosk native ABI; emit hashes, never APKs or binary artifacts."""
-import argparse,hashlib,json,os,pathlib,struct,subprocess,sys,time,urllib.error,urllib.request,zipfile
+import argparse,collections,hashlib,json,os,pathlib,re,struct,subprocess,sys,time,urllib.error,urllib.request,zipfile
 
-def elf_sections(data):
+def elf_sections(data, raw=False):
     if data[:4]!=b'\x7fELF' or data[5]!=1:raise ValueError('Expected little-endian ELF')
     wide=data[4]==2
     header=struct.unpack_from('<16sHHIQQQIHHHHHH' if wide else '<16sHHIIIIIHHHHHH',data)
@@ -13,6 +13,9 @@ def elf_sections(data):
     for section in entries:
         name=names[section[0]:].split(b'\0',1)[0].decode('ascii')
         if not name:continue
+        if raw:
+            result[name]=b'' if section[1]==8 else data[section[4]:section[4]+section[5]]
+            continue
         result[name]={'bytes':section[5],'address':section[3],'flags':section[2],
             'sha256':None if section[1]==8 else hashlib.sha256(data[section[4]:section[4]+section[5]]).hexdigest()}
     return result
@@ -110,6 +113,14 @@ audit_checkout() {
         report['elf_sections']={'vendor':elf_sections(vendor),'candidate':elf_sections(result.read_bytes())}
         report['differing_sections']=[name for name in set(report['elf_sections']['vendor'])|set(report['elf_sections']['candidate'])
             if report['elf_sections']['vendor'].get(name)!=report['elf_sections']['candidate'].get(name)]
+        # Public compiled strings only, not binary bytes/artifacts. Diagnose remaining
+        # rodata differences without editing native output or weakening the comparison.
+        vendor_strings=collections.Counter(re.findall(rb'[ -~]{4,}',elf_sections(vendor,raw=True)['.rodata']))
+        candidate_strings=collections.Counter(re.findall(rb'[ -~]{4,}',elf_sections(result.read_bytes(),raw=True)['.rodata']))
+        report['rodata_string_differences']={
+            'vendor_only':[{'text':s.decode('ascii')[:1024],'count':n} for s,n in (vendor_strings-candidate_strings).items()][:100],
+            'candidate_only':[{'text':s.decode('ascii')[:1024],'count':n} for s,n in (candidate_strings-vendor_strings).items()][:100],
+            'scope':'Diagnostic printable-string multiset, at most100 entries per side, at most1024 characters per entry; not a binary equivalence assertion.'}
         report['status']='BYTE_IDENTICAL' if report['identical_to_vendor'] else 'BUILD_SUCCEEDED_BYTES_DIFFER'
         report['elf_dynamic']=subprocess.check_output(['readelf','-d',str(result)],text=True)
         report['license_files']=[]
