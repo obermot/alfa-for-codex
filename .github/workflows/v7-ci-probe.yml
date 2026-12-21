@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      SOURCE_SHA: 151f5ee91021ee4c1532f8317368e299bc82f440
+      SOURCE_SHA: cdc135c8adc83db8644532850987bb5aa410bdab
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 151f5ee91021ee4c1532f8317368e299bc82f440
+          ref: cdc135c8adc83db8644532850987bb5aa410bdab
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -74,6 +74,11 @@ jobs:
             --tests '*FinalFeedback029V7UiTest.compactAlarmUsesV7SeparateNameTaskAndClockInk' \
             --tests '*FinalAlarmPresentationPolicyTest' \
             --tests '*FinalCompactNativeTypographyTest' \
+            --tests '*FinalFeedback029V7UiTest.compactRepeatLabelUsesV7Page80InkInBothThemes' \
+            --tests '*FinalFeedback029V7UiTest.fullAlarmSaveDrawableUsesV7Page86FieldAndMarkSwatches' \
+            --tests '*FinalAlarmScreenPolicyTest' \
+            --tests '*FinalAlarmLifecycleContractTest' \
+            --tests '*FinalAlarmVoiceCloseTest' \
             --tests '*FinalMixedMemoUiTest.integratedReminderControlsUseV7SwitchAndNoteSwatches' \
             --tests '*FinalAlarmPastFieldsUiTest' \
             --tests '*FinalSnoozeChoicesTest' \
@@ -99,7 +104,7 @@ jobs:
               for k in counts:
                   counts[k] += int(root.attrib.get(k,0))
           print("Aggregate test counts:", counts)
-          if counts["tests"] != 24 or counts["failures"] or counts["errors"] or counts["skipped"]:
+          if counts["tests"] != 43 or counts["failures"] or counts["errors"] or counts["skipped"]:
               raise SystemExit(1)
           PY
           test "$rc" -eq 0
