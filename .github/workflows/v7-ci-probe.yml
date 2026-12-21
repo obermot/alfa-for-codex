@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      SOURCE_SHA: 6068263c0086f26c267a02c97a5c0a9070a6fee3
+      SOURCE_SHA: a0edbe329089fba70f2b475ed2f9d5cb0ae615d3
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 6068263c0086f26c267a02c97a5c0a9070a6fee3
+          ref: a0edbe329089fba70f2b475ed2f9d5cb0ae615d3
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -59,7 +59,30 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          gradle --no-daemon --console=plain --max-workers=2 :app:compileDebugKotlin :app:compileDebugUnitTestKotlin >"$RUNNER_TEMP/v7-reports/compile.log" 2>&1 || { echo "Compilation failed; see encrypted report."; exit 1; }
+          if ! gradle --no-daemon --console=plain --max-workers=2 :app:compileDebugKotlin :app:compileDebugUnitTestKotlin >"$RUNNER_TEMP/v7-reports/compile.log" 2>&1; then
+            python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          log = Path(os.environ["RUNNER_TEMP"]+"/v7-reports/compile.log").read_text(errors="replace")
+          known = {"FinalCalendarCorelScreen.kt":"calendar-renderer", "FinalExactRepeatStateVisual.kt":"repeat-renderer", "FinalFeedback029V7UiTest.kt":"schedule-test", "FinalDiagnosticScreens.kt":"diagnostic-renderer", "FinalDiagnosticTextStyle.kt":"diagnostic-style", "FinalDiagnosticV7UiTest.kt":"diagnostic-ui-test", "FinalDiagnosticTextStyleTest.kt":"diagnostic-style-test"}
+          categories = [("unresolved reference","UNRESOLVED_REFERENCE"),("argument type mismatch","ARGUMENT_TYPE_MISMATCH"),("type mismatch","TYPE_MISMATCH"),("no value passed","MISSING_ARGUMENT"),("cannot find a parameter","UNKNOWN_PARAMETER"),("too many arguments","EXTRA_ARGUMENT"),("overload resolution ambiguity","AMBIGUOUS_OVERLOAD"),("syntax error","SYNTAX_ERROR"),("cannot infer","TYPE_INFERENCE"),("conflicting overloads","CONFLICTING_OVERLOAD"),("is invisible","VISIBILITY"),("internal","VISIBILITY")]
+          seen = set()
+          for line in log.splitlines():
+              if not line.startswith("e:"): continue
+              m = re.search(r"([A-Za-z0-9_]+\.kt):(\d+):(\d+)",line)
+              label = known.get(m.group(1),"other-source") if m else "other-source"
+              category = next((v for k,v in categories if k in line.lower()),"OTHER_COMPILER_ERROR")
+              location = int(m.group(2)) if m and label != "other-source" else 0
+              seen.add((label, location, category))
+          for row in sorted(seen)[:20]: print("Compile category:", *row)
+          for task,label in [("compileDebugKotlin","PRODUCTION"),("compileDebugUnitTestKotlin","TEST")]:
+              if re.search(r"Task\s+:[^\s]+:"+task+r"\s+FAILED",log): print("Failed phase:",label)
+          for signature,label in [("Could not resolve","DEPENDENCY_RESOLUTION"),("Could not GET","NETWORK"),("OutOfMemoryError","MEMORY"),("Gradle build daemon disappeared","DAEMON_EXIT"),("No space left","DISK"),("SDK location not found","SDK")]:
+              if signature in log: print("Build category:",label)
+          if not seen: print("No classified Kotlin source diagnostic; encrypted details retained.")
+          PY
+            exit 1
+          fi
           echo "Compilation passed."
       - name: Run targeted tests
         shell: bash
@@ -74,6 +97,9 @@ jobs:
             --tests '*FinalFeedback029V7UiTest.compactAlarmUsesV7SeparateNameTaskAndClockInk' \
             --tests '*FinalAlarmPresentationPolicyTest' \
             --tests '*FinalCompactNativeTypographyTest' \
+            --tests '*FinalAboutV7UiTest' \
+            --tests '*FinalDiagnosticV7UiTest' \
+            --tests '*FinalDiagnosticTextStyleTest' \
             --tests '*FinalFeedback029V7UiTest.calendarAndRepeatUseV7ScheduleControlCaptionInkInBothThemes' \
             --tests '*FinalFeedback029V7UiTest.settingsVoiceAndLanguageUseV7OptionCaptionInks' \
             --tests '*FinalFeedback029V7UiTest.settingsVolumeUsesV7PaletteWithoutChangingEditorDefault' \
@@ -112,7 +138,7 @@ jobs:
               for k in counts:
                   counts[k] += int(root.attrib.get(k,0))
           print("Aggregate test counts:", counts)
-          if counts["tests"] != 51 or counts["failures"] or counts["errors"] or counts["skipped"]:
+          if counts["tests"] != 68 or counts["failures"] or counts["errors"] or counts["skipped"]:
               raise SystemExit(1)
           PY
           test "$rc" -eq 0
