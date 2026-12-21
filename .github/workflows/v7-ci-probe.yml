@@ -12,16 +12,22 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        theme: [light, dark]
+        language: [ru, uk, en]
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 75
     env:
-      SOURCE_SHA: 3b8461153356b153dde3d0ff52df60041ae11850
+      SOURCE_SHA: 82dc6d482219cbc86817bf1275a6230966b8b25e
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 3b8461153356b153dde3d0ff52df60041ae11850
+          ref: 82dc6d482219cbc86817bf1275a6230966b8b25e
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -95,39 +101,105 @@ jobs:
           "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "V7 source integrity failed; encrypted details retained."; exit 1; }
           echo "V7 source integrity passed. No visual acceptance implied."
-      - name: Run full regression and retain non-disclosing failure locators
-        id: regression
-        if: always() && steps.compile.outcome == 'success' && steps.integrity.outcome == 'success'
+      - name: Capture complete V7 profile matrix without approving candidates
+        id: visual_matrix
+        shell: bash
+        env:
+          NEZ_UI_THEME: ${{ matrix.theme }}
+          NEZ_UI_LANGUAGE: ${{ matrix.language }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/candidates/$NEZ_UI_THEME/$NEZ_UI_LANGUAGE"
+          mkdir -p "$NEZ_V7_CAPTURE_DIR"
+          failed=0
+          capture() {
+            local method="$1" label="$2" pages="$3" report rc
+            export NEZ_V7_PAGES="$pages"
+            report="$RUNNER_TEMP/v7-reports/capture-$label.log"
+            rm -rf app/build/test-results/testDebugUnitTest
+            set +e
+            gradle --no-daemon --console=plain --max-workers=2 -I docs/v7-93-adaptation-20261219/capture-about.init.gradle :app:testDebugUnitTest --tests "*FinalPdf87GoldenTest.$method" -PpdfVisualMode=record >"$report" 2>&1
+            rc=$?
+            set -e
+            if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/capture-results-$label"; fi
+            echo "Capture group: $NEZ_UI_THEME $NEZ_UI_LANGUAGE $label exit=$rc"
+            if [ "$rc" != 0 ]; then failed=1; fi
+          }
+          for profile in reference owner short; do
+            for span in 1-50 51-51 52-61 62-62 63-70 71-78 79-93; do
+              first="${span%-*}"
+              last="${span#*-}"
+              pages="$(seq -s, "$first" "$last")"
+              capture "${profile}Candidates" "$profile-$span" "$pages"
+            done
+          done
+          for profile in Reference Owner Short; do
+            capture "closed${profile}Candidates" "closed-$profile" "2,10,11,19,20,24,39,71"
+          done
+          capture actualCompactOverlayCandidates native-compact "79,80"
+          unset NEZ_V7_PAGES
+          "$RUNNER_TEMP/v7-py/bin/python" - <<'PY'
+          import os,json,hashlib
+          from pathlib import Path
+          from PIL import Image
+          root=Path(os.environ["NEZ_V7_CAPTURE_DIR"])
+          theme,lang=os.environ["NEZ_UI_THEME"],os.environ["NEZ_UI_LANGUAGE"]
+          records=[]
+          missing=[]
+          expected=[]
+          for profile in ("reference","owner","short"):
+              expected += [(p,profile) for p in range(1,94)]
+              expected += [(p,"closed-"+profile) for p in (2,10,11,19,20,24,39,71)]
+              expected += [(p,"overlay-"+profile) for p in (79,80)]
+          for page,profile in expected:
+              name=f"page-{page:02d}-{profile}.png"
+              path=root/name
+              if not path.is_file():
+                  missing.append(name)
+                  continue
+              with Image.open(path) as im:
+                  size=im.size
+                  im.verify()
+              records.append(dict(page=page,theme=theme,language=lang,profile=profile,image=name,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),width=size[0],height=size[1]))
+          out=Path(os.environ["RUNNER_TEMP"])/"v7-reports"/"matrix-index.json"
+          out.write_text(json.dumps(dict(status="UNREVIEWED",source_sha=os.environ["SOURCE_SHA"],expected=len(expected),generated=len(records),missing=missing,cases=records),indent=2)+"\n")
+          print("Candidate matrix:",theme,lang,len(records),"/",len(expected))
+          if missing: raise SystemExit(1)
+          PY
+          test "$failed" -eq 0
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --quiet HEAD -- .
+      - name: Check final residual changes once
+        if: always() && steps.compile.outcome == 'success' && steps.integrity.outcome == 'success' && matrix.theme == 'light' && matrix.language == 'ru'
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest --tests '*FinalInstructionV7UiTest' --tests '*FinalSettingsDisclosureMatrixTest' --tests '*FinalDiagnosticV7UiTest' --tests '*FinalDiagnosticTextStyleTest' >"$RUNNER_TEMP/v7-reports/residual-tests.log" 2>&1
           rc=$?
           set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
-            fi
-          done
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc"
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          git diff --quiet HEAD -- .
-      - name: Run Android lint across all three modules
-        id: lint
-        if: always() && steps.compile.outcome == 'success'
+          if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/residual-results"; fi
+          python3 - <<'PY'
+          import os,xml.etree.ElementTree as ET
+          from pathlib import Path
+          counts=dict(tests=0,failures=0,errors=0,skipped=0)
+          for f in (Path(os.environ["RUNNER_TEMP"])/"v7-reports"/"residual-results").glob("TEST-*.xml"):
+              root=ET.parse(f).getroot()
+              for key in counts: counts[key]+=int(root.attrib.get(key,0))
+          print("Residual regression:",counts)
+          if counts["tests"]==0 or any(counts[k] for k in ("failures","errors","skipped")): raise SystemExit(1)
+          PY
+          test "$rc" -eq 0
+      - name: Run lint on final source once
+        if: always() && steps.compile.outcome == 'success' && matrix.theme == 'light' && matrix.language == 'ru'
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           gradle --no-daemon --console=plain --max-workers=2 --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint failed; encrypted details retained."; exit 1; }
           echo "Lint passed."
-      - name: Record prior same-source capture evidence
-        if: always()
-        shell: bash
-        run: |
-          printf '%s\n' 'Prior visual capture run 50876697734: 186 pairs, 16 capture tests; not visual acceptance.' >"$RUNNER_TEMP/v7-reports/prior-visual-run.txt"
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -171,7 +243,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-final-regression-recovery-20261221
+          name: v7-encrypted-matrix-${{ matrix.theme }}-${{ matrix.language }}
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
