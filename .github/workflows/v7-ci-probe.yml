@@ -13,15 +13,15 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     env:
-      SOURCE_SHA: adcaaa952c78b84d9b84e2f72ca549d19918b864
+      SOURCE_SHA: 3b8461153356b153dde3d0ff52df60041ae11850
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: adcaaa952c78b84d9b84e2f72ca549d19918b864
+          ref: 3b8461153356b153dde3d0ff52df60041ae11850
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -85,6 +85,7 @@ jobs:
           fi
           echo "Compilation passed."
       - name: Verify V7 source integrity
+        id: integrity
         shell: bash
         run: |
           set -euo pipefail
@@ -93,7 +94,8 @@ jobs:
           "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "V7 source integrity failed; encrypted details retained."; exit 1; }
           echo "V7 source integrity passed. No visual acceptance implied."
-      - name: Capture V7 diagnostic and original vector corrections
+      - name: Capture independent V7 page groups and compare with authoritative PDF
+        id: visual
         shell: bash
         run: |
           set -euo pipefail
@@ -104,53 +106,97 @@ jobs:
             export NEZ_UI_LANGUAGE=ru
             export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/candidates/$theme"
             mkdir -p "$NEZ_V7_CAPTURE_DIR"
-            for pages in 64,65 67,68 89,90 92; do
-              export NEZ_V7_PAGES="$pages"
+            for span in 1-50 51-51 52-61 62-62 63-70 71-78 79-93; do
+              first="${span%-*}"
+              last="${span#*-}"
+              export NEZ_V7_PAGES="$(seq -s, "$first" "$last")"
+              report="$RUNNER_TEMP/v7-reports/capture-$theme-$span.log"
+              extra=()
+              if [ "$last" = 93 ]; then extra=(--tests '*FinalPdf87GoldenTest.actualCompactOverlayCandidates'); fi
               rm -rf app/build/test-results/testDebugUnitTest
               set +e
-              gradle --no-daemon --console=plain --max-workers=2 -I docs/v7-93-adaptation-20261219/capture-about.init.gradle :app:testDebugUnitTest --tests '*FinalPdf87GoldenTest.referenceCandidates' -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/capture-$theme-$pages.log" 2>&1
+              gradle --no-daemon --console=plain --max-workers=2 -I docs/v7-93-adaptation-20261219/capture-about.init.gradle :app:testDebugUnitTest --tests '*FinalPdf87GoldenTest.referenceCandidates' "${extra[@]}" -PpdfVisualMode=record >"$report" 2>&1
               rc=$?
               set -e
-              echo "Targeted capture: $theme $pages exit=$rc"
+              echo "Capture group: $theme $span exit=$rc"
               if [ "$rc" != 0 ]; then failed=1; fi
-              if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/capture-results-$theme-$pages"; fi
-              if ! python3 - <<'PY'
-          import os,glob,xml.etree.ElementTree as ET
+              if [ -d app/build/test-results/testDebugUnitTest ]; then
+                cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/capture-results-$theme-$span"
+              fi
+              if ! python3 - "$theme" "$span" "$report" <<'PY'
+          import glob, os, re, sys, xml.etree.ElementTree as ET
           from pathlib import Path
-          t=os.environ['NEZ_UI_THEME']; pages=[int(p) for p in os.environ['NEZ_V7_PAGES'].split(',')]
-          root=Path(os.environ['NEZ_V7_CAPTURE_DIR'])
-          count=sum((root/f'page-{p:02d}-reference.png').is_file() and (root/f'page-{p:02d}-reference-text.json').is_file() for p in pages)
+          theme,span,log=sys.argv[1:]
           counts=dict(tests=0,failures=0,errors=0,skipped=0)
-          for f in glob.glob(os.environ['RUNNER_TEMP']+'/v7-reports/capture-results-'+t+'-'+os.environ['NEZ_V7_PAGES']+'/TEST-*.xml'):
-              node=ET.parse(f).getroot()
-              for k in counts: counts[k]+=int(node.attrib.get(k,0))
-          print('Targeted capture counts:',t,os.environ['NEZ_V7_PAGES'],count,'/',len(pages),counts)
-          if count!=len(pages) or counts['tests']!=1 or any(counts[k] for k in ('failures','errors','skipped')): raise SystemExit(1)
+          messages=Path(log).read_text(errors="replace")
+          for f in glob.glob(os.environ["RUNNER_TEMP"]+"/v7-reports/capture-results-"+theme+"-"+span+"/TEST-*.xml"):
+              root=ET.parse(f).getroot()
+              for k in counts: counts[k]+=int(root.attrib.get(k,0))
+              for out in root.findall(".//system-out"): messages+="\n"+(out.text or "")
+          stages=re.findall(r"V7_CAPTURE_STAGE ([0-9]{1,2}) (PREPARE|HOLD|IMAGE|METRICS|RELEASE|COMPLETE)\b",messages)
+          print("Capture group counts:",theme,span,counts)
+          if stages: print("Last capture stage:",theme,span,*stages[-1])
+          expected=2 if span=="79-93" else 1
+          if counts["tests"]!=expected or any(counts[k] for k in ("failures","errors","skipped")): sys.exit(1)
           PY
               then failed=1; fi
             done
           done
-          unset NEZ_V7_PAGES NEZ_V7_CAPTURE_DIR NEZ_UI_THEME
-          rm -rf app/build/test-results/testDebugUnitTest
-          set +e
-          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest --tests '*FinalDiagnosticV7UiTest' --tests '*FinalDiagnosticScreenBindingTest' --tests '*FinalDiagnosticTextStyleTest' --tests '*FinalPermissionAccessTest' --tests '*FinalPermissionExactAlarmAccessTest' >"$RUNNER_TEMP/v7-reports/targeted-regression.log" 2>&1
-          rc=$?
-          set -e
-          if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/targeted-regression-results"; fi
-          echo "Targeted regression exit: $rc"
-          if [ "$rc" != 0 ]; then failed=1; fi
-          python3 - <<'PY'
-          import os,glob,xml.etree.ElementTree as ET
-          counts=dict(tests=0,failures=0,errors=0,skipped=0)
-          for f in glob.glob(os.environ['RUNNER_TEMP']+'/v7-reports/targeted-regression-results/TEST-*.xml'):
-              root=ET.parse(f).getroot()
-              for k in counts: counts[k]+=int(root.attrib.get(k,0))
-          print('Targeted regression counts:',counts)
-          if not counts['tests'] or any(counts[k] for k in ('failures','errors','skipped')): raise SystemExit(1)
-          PY
+          unset NEZ_V7_PAGES
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_diagnostics.py --captures "$RUNNER_TEMP/v7-reports/candidates" --report "$RUNNER_TEMP/v7-reports/reference-diagnostics.json" --source-sha "$SOURCE_SHA" || failed=1
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_visual_review_bundle.py --captures "$RUNNER_TEMP/v7-reports/candidates" --diagnostics "$RUNNER_TEMP/v7-reports/reference-diagnostics.json" --output "$RUNNER_TEMP/v7-reports/visual-review" --source-sha "$SOURCE_SHA" >"$RUNNER_TEMP/v7-reports/review-bundle.log" 2>&1 && echo "Private review bundle generated." || failed=1
+          if [ -f "$RUNNER_TEMP/v7-reports/visual-review/review-index.json" ]; then python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print("Private visual review pairs:",r["generated"],"/",r["expected"]); print("Visual review status:",r["status"])' "$RUNNER_TEMP/v7-reports/visual-review/review-index.json"; fi
           test "$failed" -eq 0
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git diff --quiet HEAD -- .
+      - name: Run full regression and retain non-disclosing failure locators
+        id: regression
+        if: always() && steps.compile.outcome == 'success' && steps.integrity.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          set +e
+          gradle --no-daemon --console=plain --max-workers=2 --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
+          rc=$?
+          set -e
+          for module in app diagnostics reminderdata; do
+            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
+              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
+            fi
+          done
+          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --quiet HEAD -- .
+      - name: Run Android lint across all three modules
+        id: lint
+        if: always() && steps.compile.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          gradle --no-daemon --console=plain --max-workers=2 --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint failed; encrypted details retained."; exit 1; }
+          echo "Lint passed."
+      - name: Build gated debug test APK, not an approved release
+        id: test_apk
+        if: success() && steps.visual.outcome == 'success' && steps.regression.outcome == 'success' && steps.lint.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          gradle --no-daemon --console=plain --max-workers=2 :app:assembleDebug >"$RUNNER_TEMP/v7-reports/apk-build.log" 2>&1 || { echo "Test APK packaging or existing license gate failed; encrypted details retained."; exit 1; }
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --quiet HEAD -- .
+          mapfile -t apks < <(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk')
+          test "${#apks[@]}" -eq 1
+          test -s "${apks[0]}"
+          test "$(stat -c %s "${apks[0]}")" -le 150000000
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "${apks[0]}" >"$RUNNER_TEMP/v7-reports/apk-signature.log" 2>&1
+          mkdir -p "$RUNNER_TEMP/v7-reports/test-apk"
+          cp "${apks[0]}" "$RUNNER_TEMP/v7-reports/test-apk/Nezabudka-V7-debug.apk"
+          if [ -d build/assistant-gate ]; then cp -r build/assistant-gate "$RUNNER_TEMP/v7-reports/license-gate"; fi
+          (cd "$RUNNER_TEMP/v7-reports/test-apk" && sha256sum Nezabudka-V7-debug.apk > SHA256SUMS)
+          echo "Debug test APK assembled and signature verified. Visual acceptance is not implied."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -194,7 +240,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-diagnostic-vector-review-20261221
+          name: v7-encrypted-final-batch-20261221
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
