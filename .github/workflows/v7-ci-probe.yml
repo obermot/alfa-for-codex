@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 100
     env:
-      SOURCE_SHA: 90222155a7000c10ac17c16a9dd06562ae44f6f9
+      SOURCE_SHA: 252196cd9c392cabaf5c99209666d0df34cda392
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 90222155a7000c10ac17c16a9dd06562ae44f6f9
+          ref: 252196cd9c392cabaf5c99209666d0df34cda392
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -113,18 +113,27 @@ jobs:
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint.txt"
           test "$(wc -c < "$RUNNER_TEMP/v7-reports/source-fingerprint.txt")" -eq 65
           echo "V7 source integrity passed. No visual acceptance implied."
-      - name: Validate exact runtime inventory and proposed license refresh without APK
+      - name: Verify only corrected regression test
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          gradle --no-daemon --console=plain --max-workers=2 -I docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory resolution failed; encrypted details retained."; exit 1; }
-          python3 ci/v7_license_refresh.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports" >"$RUNNER_TEMP/v7-reports/license-validation.log" 2>&1 || { echo "License validation blocked; encrypted details retained."; exit 1; }
-          test -s "$RUNNER_TEMP/v7-reports/THIRD_PARTY_LOCK.candidate.json"
-          test -s "$RUNNER_TEMP/v7-reports/license-refresh-proof.json"
-          test "$(cat "$RUNNER_TEMP/v7-reports/source-fingerprint.txt")" = "626885d68bc680a2d3a79e041043b26fba5d9cfb2c570035053f134ae3c5b35d"
+          set +e
+          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest --tests 'com.nezabudka.testharness.FinalAlarmLaunchTimingTest' >"$RUNNER_TEMP/v7-reports/targeted.log" 2>&1
+          result=$?
+          set -e
+          mkdir -p "$RUNNER_TEMP/v7-reports/targeted-xml"
+          find app/build/test-results/testDebugUnitTest -maxdepth 1 -name 'TEST-*.xml' -exec cp {} "$RUNNER_TEMP/v7-reports/targeted-xml/" \;
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          rows = [ET.parse(p).getroot() for p in pathlib.Path(os.environ['RUNNER_TEMP']+'/v7-reports/targeted-xml').glob('TEST-*.xml')]
+          counts = {k:sum(int(r.get(k,'0')) for r in rows) for k in ('tests','failures','errors','skipped')}
+          print('Targeted regression counts:',counts)
+          assert counts == {'tests':8,'failures':0,'errors':0,'skipped':0}, 'Targeted verification did not pass'
+          PY
+          test "$result" -eq 0
           git diff --quiet HEAD -- .
-          echo "License prepackage candidate validated; no APK generated."
+          echo "Targeted regression passed; no APK generated."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -168,7 +177,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-license-refresh-9a6ac3d
+          name: v7-encrypted-targeted-closeout-252196c
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
