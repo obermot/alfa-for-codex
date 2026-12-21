@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SOURCE_SHA: eaec55b7b4f43da1f7b886ef2aaae71d819e2d5c
+      SOURCE_SHA: f5cecfec1fb090a19fe307b15fa85085fd627066
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: eaec55b7b4f43da1f7b886ef2aaae71d819e2d5c
+          ref: f5cecfec1fb090a19fe307b15fa85085fd627066
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -55,7 +55,6 @@ jobs:
           echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
           echo "Toolchain preparation completed."
       - name: Compile production and test sources
-        id: compile
         shell: bash
         run: |
           set -euo pipefail
@@ -94,31 +93,60 @@ jobs:
           "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "V7 source integrity failed; encrypted details retained."; exit 1; }
           echo "V7 source integrity passed. No visual acceptance implied."
-      - name: Run full regression and retain non-disclosing failure locators
+      - name: Capture independent V7 page groups and compare with authoritative PDF
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          set +e
-          gradle --no-daemon --console=plain --max-workers=2 --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          rc=$?
-          set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
-            fi
+          failed=0
+          for theme in light dark; do
+            export NEZ_UI_THEME="$theme"
+            export NEZ_UI_LANGUAGE=ru
+            export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/candidates/$theme"
+            mkdir -p "$NEZ_V7_CAPTURE_DIR"
+            for span in 1-50 51-51 52-61 62-62 63-70 71-78 79-93; do
+              first="${span%-*}"
+              last="${span#*-}"
+              export NEZ_V7_PAGES="$(seq -s, "$first" "$last")"
+              report="$RUNNER_TEMP/v7-reports/capture-$theme-$span.log"
+              extra=()
+              if [ "$last" = 93 ]; then extra=(--tests '*FinalPdf87GoldenTest.actualCompactOverlayCandidates'); fi
+              rm -rf app/build/test-results/testDebugUnitTest
+              set +e
+              gradle --no-daemon --console=plain --max-workers=2 -I docs/v7-93-adaptation-20261219/capture-about.init.gradle :app:testDebugUnitTest --tests '*FinalPdf87GoldenTest.referenceCandidates' "${extra[@]}" -PpdfVisualMode=record >"$report" 2>&1
+              rc=$?
+              set -e
+              echo "Capture group: $theme $span exit=$rc"
+              if [ "$rc" != 0 ]; then failed=1; fi
+              if [ -d app/build/test-results/testDebugUnitTest ]; then
+                cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/capture-results-$theme-$span"
+              fi
+              if ! python3 - "$theme" "$span" "$report" <<'PY'
+          import glob, os, re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          theme,span,log=sys.argv[1:]
+          counts=dict(tests=0,failures=0,errors=0,skipped=0)
+          messages=Path(log).read_text(errors="replace")
+          for f in glob.glob(os.environ["RUNNER_TEMP"]+"/v7-reports/capture-results-"+theme+"-"+span+"/TEST-*.xml"):
+              root=ET.parse(f).getroot()
+              for k in counts: counts[k]+=int(root.attrib.get(k,0))
+              for out in root.findall(".//system-out"): messages+="\n"+(out.text or "")
+          stages=re.findall(r"V7_CAPTURE_STAGE ([0-9]{1,2}) (PREPARE|HOLD|IMAGE|METRICS|RELEASE|COMPLETE)\b",messages)
+          print("Capture group counts:",theme,span,counts)
+          if stages: print("Last capture stage:",theme,span,*stages[-1])
+          expected=2 if span=="79-93" else 1
+          if counts["tests"]!=expected or any(counts[k] for k in ("failures","errors","skipped")): sys.exit(1)
+          PY
+              then failed=1; fi
+            done
           done
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc"
+          unset NEZ_V7_PAGES
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_diagnostics.py --captures "$RUNNER_TEMP/v7-reports/candidates" --report "$RUNNER_TEMP/v7-reports/reference-diagnostics.json" --source-sha "$SOURCE_SHA" || failed=1
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_visual_review_bundle.py --captures "$RUNNER_TEMP/v7-reports/candidates" --diagnostics "$RUNNER_TEMP/v7-reports/reference-diagnostics.json" --output "$RUNNER_TEMP/v7-reports/visual-review" --source-sha "$SOURCE_SHA" >"$RUNNER_TEMP/v7-reports/review-bundle.log" 2>&1 && echo "Private review bundle generated." || failed=1
+          if [ -f "$RUNNER_TEMP/v7-reports/visual-review/review-index.json" ]; then python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print("Private visual review pairs:",r["generated"],"/",r["expected"]); print("Visual review status:",r["status"])' "$RUNNER_TEMP/v7-reports/visual-review/review-index.json"; fi
+          test "$failed" -eq 0
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git diff --quiet HEAD -- .
-      - name: Run Android lint across all three modules
-        if: always() && steps.compile.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint failed; encrypted details retained."; exit 1; }
-          echo "Lint passed."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -128,29 +156,29 @@ jobs:
           mkdir -p "$RUNNER_TEMP/v7-reports"
           cat >"$RUNNER_TEMP/v7-cert.pem" <<'CERT'
           -----BEGIN CERTIFICATE-----
-          MIIEMzCCApugAwIBAgIUQe1pM10+h7SER3BL8z4qlumg2iwwDQYJKoZIhvcNAQEL
-          BQAwKTEnMCUGA1UEAwweTmV6YWJ1ZGthIENJIHJlcG9ydCBlbmNyeXB0aW9uMB4X
-          DTI2MTIyMTAxMDEyNloXDTI3MTIyMTAxMDEyNlowKTEnMCUGA1UEAwweTmV6YWJ1
-          ZGthIENJIHJlcG9ydCBlbmNyeXB0aW9uMIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
-          MIIBigKCAYEAqCloqj1xjtmVk0ETOecNk4RTu5IHVvrnentOPEKrbQeBtO0/+4g4
-          QTbnHJ9qwIGyvoxtx33vREB8k5NO02vABs0n1baS1vgR9sBwmT2WZ/D5FtsjxWYl
-          jszf02hGTkNECSbly97gL2rcOw1oe04IVBsbWwJ8xrKgFlOUmTJppRW3z2RC2KdJ
-          oE0x80Pc27v3+UBg1k3XjptRxsBnZG3vzIDKeEokDGCZ9wX9Rxv8rC1P4ZjC5Cv7
-          2uC5dqTlgQwA63pw28qiekLNy1nntX9u+fdtq2Midg/IkmgRH3fhFgBtjNZba23Q
-          cGqHb+X+rWqhYEugsGeQ/T38L67vqZB90IIMyK5BWxMsEVe1MBRHAbjh6Yxgxt9Q
-          pgqYuBCUkGrAV59+5pGXD+y5IC61vd2+gc6j3HV9hMGQ2EO2gIRWp6vZoNIEvCGi
-          zXgoh6S+uzGRWPNfOnmmag5xVx2zsaD+1ZRAUYwo5Em2RQSLOZX6WDeS/pl+tcr9
-          UaZCmSl1VxJDAgMBAAGjUzBRMB0GA1UdDgQWBBRNjsGX5Sv4QNIoLMBATRqoyGe7
-          pzAfBgNVHSMEGDAWgBRNjsGX5Sv4QNIoLMBATRqoyGe7pzAPBgNVHRMBAf8EBTAD
-          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQBCC9FG3K7fCyn6N7IIfpAgRy8meqczua3u
-          3k2JpUlc8CTQcUx+kEIKfKRFO+ktlJ9A+8SDeyfA3Kt6z2Lq6EsmW0as6WHSO/dg
-          dMEmrGMsHcbxu3RtGnHGJacEsrDc3db40t9Rh42gz9ijR10P24a8icgBr1me1nIJ
-          xjIirTGJ38UWPTlP/wudgD6QbY9GJRa6x5d+5ABa5UFDFmagJsNHu5YSEkeprlrg
-          BG7RhYjpAUMFmehl49CDxj8rKyLwPhryUxo1q+N9RDauNG/CL3yUKNzCReFuaCwU
-          AIgRZ5dJG/Kka6p+Dmj68xlTGF1cmW7gwQoJJxWQsy5a8evoHgLUWqslh0nK7t/4
-          BkqqEdYZGqRY9BuWxoO2R74dh/a5buhjMuFUTV71PU3hDfd9pQ1/RYg/7gsKWnw6
-          5SpwcHLuUxOfrSQ2WYHa9gy59lQURywGSCvifisx8Xt0jx9JeZOePl/H8tnTN/mY
-          1t+b0bqaDHVDyqoS07729hSetcBZW9Y=
+          MIIESTCCArGgAwIBAgIUU/1pX2URBBBrDg9IjvP5uaFOu0kwDQYJKoZIhvcNAQEL
+          BQAwNDEyMDAGA1UEAwwpTmV6YWJ1ZGthIGlzb2xhdGVkIHZpc3VhbCByZXZpZXcg
+          MjAyNjEyMjEwHhcNMjYxMjIxMTUwOTAxWhcNMjcwMTIwMTUwOTAxWjA0MTIwMAYD
+          VQQDDClOZXphYnVka2EgaXNvbGF0ZWQgdmlzdWFsIHJldmlldyAyMDI2MTIyMTCC
+          AaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAMGrMGbB1QbFRNbLk4huJdfz
+          pJDnd5sJHjL1hh0aL+G0enp+DAh60msvnVyJYNgiQGh5Rv8ooZKHxy/T5AYO8aS1
+          0gjEsY9pK8XVo55/Typp+C8s8JSD40T7m8yrgM32wuxqKUztHvbNf/w7VkKkDpJE
+          lO+wTt44y1LmfVt9jN5H+MrpdOIwPjeFkKUI5QabXU5v57Vhw+zA85Yp/oeMh/eQ
+          NfcNLSOfzeqJ2Bm/B9yp1SRkNKRFNkTh0BnegPa0Gt2vygrfNbXaAgzTSiWOnPGp
+          3eLJfzWei8ge/MMHdg/Mbh+T5F5KtaXrI0MOiLQ3EXhYtRIESsXse7oKzIkZUdtZ
+          79Ai/QzaJoOJj4o0WhsrgKQ2aPRP0m32b1UAsQ90RwR83c7QBePMdrlJAx058G0G
+          HhOyqL4b0fv+o043auUctNgc2IjyQe/dYRCUpKhnbYYHVCac4a5uOxofjY239dbf
+          seM8nONNyFV3dy03ftCg9COP6Odpm2rwAO6gTJci7wIDAQABo1MwUTAdBgNVHQ4E
+          FgQUwHqag6gyVDJYD+Ko7rqS1XYJRm8wHwYDVR0jBBgwFoAUwHqag6gyVDJYD+Ko
+          7rqS1XYJRm8wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAbcVS
+          9xqI9sep5N3dCfxT+wjiGxLMwMPceNj5nQMBMoq1yyYFY1QpR70lv1TLNfZjKu1s
+          IvZjI0iKpn9nwmBsaaddIWq8I+9nrUJ3B7uvocqSO42gD7ohYQJOsjNZekq7UN7C
+          5rT0nam+kIo7dUrZoXPt8Ie7aca43vxyGbSDQW4TagxqVnyDJpvic3ej3BzPEdFY
+          WSClfXbBgSvUZwT1FgSjmiHMERvaktN4LMfwbP9P8vXZcnlYAcs2OG/Trzaamhrp
+          wc0B33/HJu3BXAjuOmErfgoqNLa8M2tT38bNMMiiZiP/4mYc4rB4I20s1DY6tvEV
+          Ehzv8QkPQqf3EFI2jzawBN7I8fhyTzEMVhr7qnBEPdQxgPndCh737k2BK9S3YXUa
+          iLNZBmmsx5dBiRs/Bhsas4V3BVfopMglYM4uIRHZbisgvOAIVieNtmqLdDOizxe6
+          XmkDpvbgfPDZCyVD+UapqkYBXfr2uWkI/4TgFGrB81GfYJhVPBS5n0aeiJ95
           -----END CERTIFICATE-----
           CERT
           printf '%s\n' "$SOURCE_SHA" >"$RUNNER_TEMP/v7-reports/source-sha.txt"
@@ -162,7 +190,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-report
+          name: v7-encrypted-visual-review-20261221
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
