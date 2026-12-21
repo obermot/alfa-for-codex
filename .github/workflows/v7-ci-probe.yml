@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SOURCE_SHA: 69ddc6fa7d6b71ad21d26ab927fed1bea8f60272
+      SOURCE_SHA: 5ece906c52f5ea67ffbca7ab959557444de33888
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 69ddc6fa7d6b71ad21d26ab927fed1bea8f60272
+          ref: 5ece906c52f5ea67ffbca7ab959557444de33888
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -93,7 +93,7 @@ jobs:
           "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "V7 source integrity failed; encrypted details retained."; exit 1; }
           echo "V7 source integrity passed. No visual acceptance implied."
-      - name: Capture V7 repeat controls and context menu
+      - name: Capture populated V7 diagnostic states
         shell: bash
         run: |
           set -euo pipefail
@@ -104,7 +104,7 @@ jobs:
             export NEZ_UI_LANGUAGE=ru
             export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/candidates/$theme"
             mkdir -p "$NEZ_V7_CAPTURE_DIR"
-            for pages in 40,42 44,55 90; do
+            for pages in 64,65 66,67 68,69; do
               export NEZ_V7_PAGES="$pages"
               rm -rf app/build/test-results/testDebugUnitTest
               set +e
@@ -133,7 +133,7 @@ jobs:
           unset NEZ_V7_PAGES NEZ_V7_CAPTURE_DIR NEZ_UI_THEME
           rm -rf app/build/test-results/testDebugUnitTest
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest --tests '*FinalRepeatRadioGeometryTest' --tests '*FinalRepeatContractTest' >"$RUNNER_TEMP/v7-reports/targeted-regression.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest --tests '*FinalDiagnosticV7UiTest' --tests '*FinalDiagnosticScreenBindingTest' --tests '*FinalDiagnosticTextStyleTest' >"$RUNNER_TEMP/v7-reports/targeted-regression.log" 2>&1
           rc=$?
           set -e
           if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/targeted-regression-results"; fi
@@ -194,7 +194,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-repeat-menu-review-20261221
+          name: v7-encrypted-diagnostic-review-20261221
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
