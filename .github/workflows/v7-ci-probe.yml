@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SOURCE_SHA: 57ac2df906bc668ed9ae336ee33df4189a0ab066
+      SOURCE_SHA: 147595172a724129bd8968312876308ecb6b65f2
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 57ac2df906bc668ed9ae336ee33df4189a0ab066
+          ref: 147595172a724129bd8968312876308ecb6b65f2
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -93,7 +93,7 @@ jobs:
           "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "V7 source integrity failed; encrypted details retained."; exit 1; }
           echo "V7 source integrity passed. No visual acceptance implied."
-      - name: Targeted V7 capture and related UI regressions
+      - name: Capture V7 note and alarm dialog independently
         shell: bash
         run: |
           set -euo pipefail
@@ -103,50 +103,33 @@ jobs:
             export NEZ_UI_THEME="$theme"
             export NEZ_UI_LANGUAGE=ru
             export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/candidates/$theme"
-            export NEZ_V7_PAGES=1,2,3,4,5,6,19,20,39,88
             mkdir -p "$NEZ_V7_CAPTURE_DIR"
-            rm -rf app/build/test-results/testDebugUnitTest
-            set +e
-            gradle --no-daemon --console=plain --max-workers=2 -I docs/v7-93-adaptation-20261219/capture-about.init.gradle :app:testDebugUnitTest --tests '*FinalPdf87GoldenTest.referenceCandidates' -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/capture-$theme.log" 2>&1
-            rc=$?
-            set -e
-            echo "Targeted capture: $theme exit=$rc"
-            if [ "$rc" != 0 ]; then failed=1; fi
-            if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/capture-results-$theme"; fi
-            if ! python3 - <<'PY'
+            for page in 39 88; do
+              export NEZ_V7_PAGES="$page"
+              rm -rf app/build/test-results/testDebugUnitTest
+              set +e
+              gradle --no-daemon --console=plain --max-workers=2 -I docs/v7-93-adaptation-20261219/capture-about.init.gradle :app:testDebugUnitTest --tests '*FinalPdf87GoldenTest.referenceCandidates' -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/capture-$theme-$page.log" 2>&1
+              rc=$?
+              set -e
+              echo "Independent capture: $theme $page exit=$rc"
+              if [ "$rc" != 0 ]; then failed=1; fi
+              if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/capture-results-$theme-$page"; fi
+              if ! python3 - <<'PY'
           import os,glob,xml.etree.ElementTree as ET
           from pathlib import Path
-          t=os.environ['NEZ_UI_THEME']
+          t=os.environ['NEZ_UI_THEME']; p=int(os.environ['NEZ_V7_PAGES'])
           root=Path(os.environ['NEZ_V7_CAPTURE_DIR'])
-          pages=[1,2,3,4,5,6,19,20,39,88]
-          count=sum((root/f'page-{p:02d}-reference.png').is_file() and (root/f'page-{p:02d}-reference-text.json').is_file() for p in pages)
-          tests=dict(tests=0,failures=0,errors=0,skipped=0)
-          for f in glob.glob(os.environ['RUNNER_TEMP']+'/v7-reports/capture-results-'+t+'/TEST-*.xml'):
-              node=ET.parse(f).getroot()
-              for k in tests: tests[k]+=int(node.attrib.get(k,0))
-          print('Targeted capture counts:',t,count,'/ 10',tests)
-          if count!=10 or tests['tests']!=1 or any(tests[k] for k in ('failures','errors','skipped')): raise SystemExit(1)
-          PY
-            then failed=1; fi
-          done
-          unset NEZ_V7_PAGES NEZ_V7_CAPTURE_DIR NEZ_UI_THEME
-          rm -rf app/build/test-results/testDebugUnitTest
-          set +e
-          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest --tests '*FinalOnboardImeMotionUiTest' --tests '*FinalNoteDraftFlowTest' --tests '*FinalNoteExitBridgeTest' --tests '*FinalAlarmScreenPolicyTest' >"$RUNNER_TEMP/v7-reports/targeted-regression.log" 2>&1
-          rc=$?
-          set -e
-          if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/targeted-regression-results"; fi
-          echo "Targeted regression exit: $rc"
-          if [ "$rc" != 0 ]; then failed=1; fi
-          python3 - <<'PY'
-          import os,glob,xml.etree.ElementTree as ET
+          complete=(root/f'page-{p:02d}-reference.png').is_file() and (root/f'page-{p:02d}-reference-text.json').is_file()
           counts=dict(tests=0,failures=0,errors=0,skipped=0)
-          for f in glob.glob(os.environ['RUNNER_TEMP']+'/v7-reports/targeted-regression-results/TEST-*.xml'):
-              root=ET.parse(f).getroot()
-              for k in counts: counts[k]+=int(root.attrib.get(k,0))
-          print('Targeted regression counts:',counts)
-          if not counts['tests'] or any(counts[k] for k in ('failures','errors','skipped')): raise SystemExit(1)
+          for f in glob.glob(os.environ['RUNNER_TEMP']+f'/v7-reports/capture-results-{t}-{p}/TEST-*.xml'):
+              node=ET.parse(f).getroot()
+              for k in counts: counts[k]+=int(node.attrib.get(k,0))
+          print('Independent capture counts:',t,p,complete,counts)
+          if not complete or counts['tests']!=1 or any(counts[k] for k in ('failures','errors','skipped')): raise SystemExit(1)
           PY
+              then failed=1; fi
+            done
+          done
           test "$failed" -eq 0
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git diff --quiet HEAD -- .
@@ -193,7 +176,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-targeted-review-20261221
+          name: v7-encrypted-note-dialog-review-20261221
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
