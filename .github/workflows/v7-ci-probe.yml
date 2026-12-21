@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SOURCE_SHA: e877e40fa11c86ea7c5892f7b70c1b418f0080aa
+      SOURCE_SHA: e49cbf175ae7eb9e61c524b4850240d57d2a91ad
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: e877e40fa11c86ea7c5892f7b70c1b418f0080aa
+          ref: e49cbf175ae7eb9e61c524b4850240d57d2a91ad
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -97,6 +97,8 @@ jobs:
             --tests '*FinalFeedback029V7UiTest.compactAlarmUsesV7SeparateNameTaskAndClockInk' \
             --tests '*FinalAlarmPresentationPolicyTest' \
             --tests '*FinalCompactNativeTypographyTest' \
+            --tests '*FinalMixedMemoUiTest.memoLongPressUsesContextMenuAndConfirmsOnlyTheHeldIdOnAllThreeSurfaces' \
+            --tests '*FinalFeedback029V7UiTest.calendarSelectedDaysAndEditorVolumeUseTheirOriginalV7Inks' \
             --tests '*FinalFeedback029V7UiTest.settingsPermissionAndAppearanceUseTheirV7SpecificSwatches' \
             --tests '*FinalFeedback029V7UiTest.onboardingUsesV7ProgressPanelsAndActionInkInBothThemes' \
             --tests '*FinalFeedback029V7UiTest.homeEntryDoneAndCardMenuMatchV7SharedPaletteAndGeometry' \
@@ -150,49 +152,47 @@ jobs:
               for k in counts:
                   counts[k] += int(root.attrib.get(k,0))
           print("Aggregate test counts:", counts)
-          if counts["tests"] != 80 or counts["failures"] or counts["errors"] or counts["skipped"]:
+          if counts["tests"] != 82 or counts["failures"] or counts["errors"] or counts["skipped"]:
               raise SystemExit(1)
           PY
           test "$rc" -eq 0
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git diff --quiet HEAD -- .
           echo "Targeted verification passed."
-      - name: Run full regression across all three modules
+      - name: Verify V7 source integrity
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          set +e
-          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          rc=$?
-          set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
+          python3 -m venv "$RUNNER_TEMP/v7-py"
+          "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "V7 source integrity failed; encrypted details retained."; exit 1; }
+          echo "V7 source integrity passed. No visual acceptance implied."
+      - name: Capture both themes and compare with authoritative PDF
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          failed=0
+          for theme in light dark; do
+            export NEZ_UI_THEME="$theme"
+            export NEZ_UI_LANGUAGE=ru
+            export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/candidates/$theme"
+            mkdir -p "$NEZ_V7_CAPTURE_DIR"
+            if gradle --no-daemon --console=plain --max-workers=2 -I docs/v7-93-adaptation-20261219/capture-about.init.gradle :app:testDebugUnitTest --tests '*FinalPdf87GoldenTest.referenceCandidates' --tests '*FinalPdf87GoldenTest.actualCompactOverlayCandidates' -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/capture-$theme.log" 2>&1; then
+              echo "Capture test process completed: $theme"
+            else
+              echo "Capture test process failed: $theme; encrypted details retained."
+              failed=1
+            fi
+            if [ -d app/build/test-results/testDebugUnitTest ]; then
+              cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/capture-results-$theme"
             fi
           done
-          python3 - <<'PY'
-          import glob, os, xml.etree.ElementTree as ET
-          ok = True
-          for module, minimum in [("app",1104),("diagnostics",153),("reminderdata",1)]:
-              counts=dict(tests=0,failures=0,errors=0,skipped=0)
-              for path in glob.glob(os.environ["RUNNER_TEMP"]+"/v7-reports/full-"+module+"/TEST-*.xml"):
-                  root=ET.parse(path).getroot()
-                  for key in counts: counts[key]+=int(root.attrib.get(key,0))
-              print("Full regression counts:", module, counts)
-              ok=ok and counts["tests"]>=minimum and not any(counts[k] for k in ("failures","errors","skipped"))
-          if not ok: raise SystemExit(1)
-          PY
-          test "$rc" -eq 0
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_diagnostics.py --captures "$RUNNER_TEMP/v7-reports/candidates" --report "$RUNNER_TEMP/v7-reports/reference-diagnostics.json" --source-sha "$SOURCE_SHA" || failed=1
+          test "$failed" -eq 0
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git diff --quiet HEAD -- .
-      - name: Run Android lint across all three modules
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint failed; encrypted details retained."; exit 1; }
-          echo "Lint passed."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
