@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      SOURCE_SHA: 568585f9d4c7a55d04d540d12baed0ec2fabe375
+      SOURCE_SHA: 89bed63180403827f42bb075d6703f7747f1889e
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 568585f9d4c7a55d04d540d12baed0ec2fabe375
+          ref: 89bed63180403827f42bb075d6703f7747f1889e
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -73,6 +73,9 @@ jobs:
             --tests '*FinalFeedback029V7UiTest.listTabPanelsMatchV7MasterInBothThemes' \
             --tests '*FinalFeedback029V7UiTest.compactAlarmUsesV7SeparateNameTaskAndClockInk' \
             --tests '*FinalAlarmPresentationPolicyTest' \
+            --tests '*FinalCompactNativeTypographyTest' \
+            --tests '*FinalFeedback029V7UiTest.memoViewerUsesOriginalV7MediaAndFooterSwatches' \
+            --tests '*FinalFeedback029V7UiTest.memoViewerUsesTheV7MediaRectangleAndPreservesNavigationAndMenus' \
             --tests '*FinalMemoLinkUiTest' \
             --tests '*FinalMixedMemoUiTest.sharedMemoMetadataLinkUsesTheReminderDateColor' \
             >"$RUNNER_TEMP/v7-reports/tests.log" 2>&1
@@ -89,7 +92,7 @@ jobs:
               for k in counts:
                   counts[k] += int(root.attrib.get(k,0))
           print("Aggregate test counts:", counts)
-          if counts["tests"] != 12 or counts["failures"] or counts["errors"] or counts["skipped"]:
+          if counts["tests"] != 15 or counts["failures"] or counts["errors"] or counts["skipped"]:
               raise SystemExit(1)
           PY
           test "$rc" -eq 0
