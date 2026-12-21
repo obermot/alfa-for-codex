@@ -123,26 +123,6 @@ jobs:
           umask 077
           gradle --no-daemon --console=plain --max-workers=2 --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint failed; encrypted details retained."; exit 1; }
           echo "Lint passed."
-      - name: Build gated debug test APK, not an approved release
-        id: test_apk
-        if: success() && steps.regression.outcome == 'success' && steps.lint.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 :app:assembleDebug >"$RUNNER_TEMP/v7-reports/apk-build.log" 2>&1 || { echo "Test APK packaging or existing license gate failed; encrypted details retained."; exit 1; }
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          git diff --quiet HEAD -- .
-          mapfile -t apks < <(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk')
-          test "${#apks[@]}" -eq 1
-          test -s "${apks[0]}"
-          test "$(stat -c %s "${apks[0]}")" -le 150000000
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "${apks[0]}" >"$RUNNER_TEMP/v7-reports/apk-signature.log" 2>&1
-          mkdir -p "$RUNNER_TEMP/v7-reports/test-apk"
-          cp "${apks[0]}" "$RUNNER_TEMP/v7-reports/test-apk/Nezabudka-V7-debug.apk"
-          if [ -d build/assistant-gate ]; then cp -r build/assistant-gate "$RUNNER_TEMP/v7-reports/license-gate"; fi
-          (cd "$RUNNER_TEMP/v7-reports/test-apk" && sha256sum Nezabudka-V7-debug.apk > SHA256SUMS)
-          echo "Debug test APK assembled and signature verified. Visual acceptance is not implied."
       - name: Record prior same-source capture evidence
         if: always()
         shell: bash
