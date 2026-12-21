@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      SOURCE_SHA: 3204eb13bbd3664b8f1b1b32dedbd03ec3a02fb8
+      SOURCE_SHA: 151f5ee91021ee4c1532f8317368e299bc82f440
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 3204eb13bbd3664b8f1b1b32dedbd03ec3a02fb8
+          ref: 151f5ee91021ee4c1532f8317368e299bc82f440
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -74,6 +74,11 @@ jobs:
             --tests '*FinalFeedback029V7UiTest.compactAlarmUsesV7SeparateNameTaskAndClockInk' \
             --tests '*FinalAlarmPresentationPolicyTest' \
             --tests '*FinalCompactNativeTypographyTest' \
+            --tests '*FinalMixedMemoUiTest.integratedReminderControlsUseV7SwitchAndNoteSwatches' \
+            --tests '*FinalAlarmPastFieldsUiTest' \
+            --tests '*FinalSnoozeChoicesTest' \
+            --tests '*FinalOwnerPacket14UiTest.fullAlarmSnoozeActionFitsReportedWindowAndItsHitTargetWorks' \
+            --tests '*FinalFeedback029V7UiTest.fullAlarmDeleteDialogUsesV7Page88WidthAndInksAndKeepsActions' \
             --tests '*FinalFeedback029V7UiTest.fullAlarmUsesOriginalV7NameAndActionInks' \
             --tests '*FinalMixedMemoUiTest.integratedMemoCardUsesV7LabelAndPreviewInk' \
             --tests '*FinalFeedback029V7UiTest.memoViewerUsesOriginalV7MediaAndFooterSwatches' \
@@ -94,7 +99,7 @@ jobs:
               for k in counts:
                   counts[k] += int(root.attrib.get(k,0))
           print("Aggregate test counts:", counts)
-          if counts["tests"] != 17 or counts["failures"] or counts["errors"] or counts["skipped"]:
+          if counts["tests"] != 24 or counts["failures"] or counts["errors"] or counts["skipped"]:
               raise SystemExit(1)
           PY
           test "$rc" -eq 0
