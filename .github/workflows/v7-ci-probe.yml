@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 100
     env:
-      SOURCE_SHA: 9a6ac3d8bad3ecfc949d2c55b9752464e4e8148b
+      SOURCE_SHA: 90222155a7000c10ac17c16a9dd06562ae44f6f9
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 9a6ac3d8bad3ecfc949d2c55b9752464e4e8148b
+          ref: 90222155a7000c10ac17c16a9dd06562ae44f6f9
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -113,25 +113,18 @@ jobs:
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint.txt"
           test "$(wc -c < "$RUNNER_TEMP/v7-reports/source-fingerprint.txt")" -eq 65
           echo "V7 source integrity passed. No visual acceptance implied."
-      - name: Run full regression and retain non-disclosing failure locators
-        id: regression
-        if: always() && steps.compile.outcome == 'success' && steps.integrity.outcome == 'success'
+      - name: Validate exact runtime inventory and proposed license refresh without APK
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          set +e
-          gradle --no-daemon --console=plain --max-workers=2 --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          rc=$?
-          set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
-            fi
-          done
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc"
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          gradle --no-daemon --console=plain --max-workers=2 -I docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory resolution failed; encrypted details retained."; exit 1; }
+          python3 ci/v7_license_refresh.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports" >"$RUNNER_TEMP/v7-reports/license-validation.log" 2>&1 || { echo "License validation blocked; encrypted details retained."; exit 1; }
+          test -s "$RUNNER_TEMP/v7-reports/THIRD_PARTY_LOCK.candidate.json"
+          test -s "$RUNNER_TEMP/v7-reports/license-refresh-proof.json"
+          test "$(cat "$RUNNER_TEMP/v7-reports/source-fingerprint.txt")" = "626885d68bc680a2d3a79e041043b26fba5d9cfb2c570035053f134ae3c5b35d"
           git diff --quiet HEAD -- .
+          echo "License prepackage candidate validated; no APK generated."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -175,7 +168,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-final-regression-9a6ac3d
+          name: v7-encrypted-license-refresh-9a6ac3d
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
