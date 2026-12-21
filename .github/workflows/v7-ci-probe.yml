@@ -1,0 +1,143 @@
+name: V7 isolated Android verification
+on:
+  push:
+    branches:
+      - assistant/v7-ci-probe-20261221
+    paths:
+      - .github/workflows/v7-ci-probe.yml
+permissions:
+  contents: read
+concurrency:
+  group: v7-isolated-verification
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SOURCE_SHA: a6fb23692d6d3b76d7d8f2b2581927233c1d4f1d
+      GRADLE_USER_HOME: ${{ runner.temp }}/v7-gradle-home
+    steps:
+      - name: Check out exact private revision
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/nezabudka-for-codex
+          ref: a6fb23692d6d3b76d7d8f2b2581927233c1d4f1d
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Prepare isolated toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/v7-reports"
+          (
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            test -n "${JAVA_HOME_17_X64:-}"
+            test -x "$JAVA_HOME_17_X64/bin/java"
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+            export PATH="$JAVA_HOME/bin:$PATH"
+            java -version
+            test -d "$ANDROID_HOME"
+            if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
+              "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+            fi
+            cd "$RUNNER_TEMP"
+            curl --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
+            curl --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip.sha256 https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256
+            printf '%s  gradle-8.13-bin.zip\n' "$(cat gradle-8.13-bin.zip.sha256)" | sha256sum --check
+            unzip -q gradle-8.13-bin.zip
+            "$RUNNER_TEMP/gradle-8.13/bin/gradle" --version
+          ) >"$RUNNER_TEMP/v7-reports/toolchain.log" 2>&1 || { echo "Toolchain preparation failed; see encrypted report."; exit 1; }
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
+          echo "Toolchain preparation completed."
+      - name: Compile production and test sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          gradle --no-daemon --console=plain --max-workers=2 :app:compileDebugKotlin :app:compileDebugUnitTestKotlin >"$RUNNER_TEMP/v7-reports/compile.log" 2>&1 || { echo "Compilation failed; see encrypted report."; exit 1; }
+          echo "Compilation passed."
+      - name: Run targeted tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          set +e
+          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest \
+            --tests '*FinalFeedback029V7UiTest.homeAndMemoTypographyUsesOriginalV7ThemeInkAndGreetingWeight' \
+            --tests '*FinalFeedback029V7UiTest.memoCreateButtonsUseTheirOwnV7EmptyAndPopulatedRails' \
+            --tests '*FinalFeedback029V7UiTest.listTabPanelsMatchV7MasterInBothThemes' \
+            --tests '*FinalMemoLinkUiTest' \
+            --tests '*FinalMixedMemoUiTest.sharedMemoMetadataLinkUsesTheReminderDateColor' \
+            >"$RUNNER_TEMP/v7-reports/tests.log" 2>&1
+          rc=$?
+          set -e
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/results"
+          fi
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          counts = dict(tests=0, failures=0, errors=0, skipped=0)
+          for name in glob.glob(os.environ["RUNNER_TEMP"]+"/v7-reports/results/TEST-*.xml"):
+              root = ET.parse(name).getroot()
+              for k in counts:
+                  counts[k] += int(root.attrib.get(k,0))
+          print("Aggregate test counts:", counts)
+          if counts["tests"] != 8 or counts["failures"] or counts["errors"] or counts["skipped"]:
+              raise SystemExit(1)
+          PY
+          test "$rc" -eq 0
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --quiet HEAD -- .
+          echo "Targeted verification passed."
+      - name: Encrypt detailed logs
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/v7-reports"
+          cat >"$RUNNER_TEMP/v7-cert.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEMzCCApugAwIBAgIUQe1pM10+h7SER3BL8z4qlumg2iwwDQYJKoZIhvcNAQEL
+          BQAwKTEnMCUGA1UEAwweTmV6YWJ1ZGthIENJIHJlcG9ydCBlbmNyeXB0aW9uMB4X
+          DTI2MTIyMTAxMDEyNloXDTI3MTIyMTAxMDEyNlowKTEnMCUGA1UEAwweTmV6YWJ1
+          ZGthIENJIHJlcG9ydCBlbmNyeXB0aW9uMIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEAqCloqj1xjtmVk0ETOecNk4RTu5IHVvrnentOPEKrbQeBtO0/+4g4
+          QTbnHJ9qwIGyvoxtx33vREB8k5NO02vABs0n1baS1vgR9sBwmT2WZ/D5FtsjxWYl
+          jszf02hGTkNECSbly97gL2rcOw1oe04IVBsbWwJ8xrKgFlOUmTJppRW3z2RC2KdJ
+          oE0x80Pc27v3+UBg1k3XjptRxsBnZG3vzIDKeEokDGCZ9wX9Rxv8rC1P4ZjC5Cv7
+          2uC5dqTlgQwA63pw28qiekLNy1nntX9u+fdtq2Midg/IkmgRH3fhFgBtjNZba23Q
+          cGqHb+X+rWqhYEugsGeQ/T38L67vqZB90IIMyK5BWxMsEVe1MBRHAbjh6Yxgxt9Q
+          pgqYuBCUkGrAV59+5pGXD+y5IC61vd2+gc6j3HV9hMGQ2EO2gIRWp6vZoNIEvCGi
+          zXgoh6S+uzGRWPNfOnmmag5xVx2zsaD+1ZRAUYwo5Em2RQSLOZX6WDeS/pl+tcr9
+          UaZCmSl1VxJDAgMBAAGjUzBRMB0GA1UdDgQWBBRNjsGX5Sv4QNIoLMBATRqoyGe7
+          pzAfBgNVHSMEGDAWgBRNjsGX5Sv4QNIoLMBATRqoyGe7pzAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQBCC9FG3K7fCyn6N7IIfpAgRy8meqczua3u
+          3k2JpUlc8CTQcUx+kEIKfKRFO+ktlJ9A+8SDeyfA3Kt6z2Lq6EsmW0as6WHSO/dg
+          dMEmrGMsHcbxu3RtGnHGJacEsrDc3db40t9Rh42gz9ijR10P24a8icgBr1me1nIJ
+          xjIirTGJ38UWPTlP/wudgD6QbY9GJRa6x5d+5ABa5UFDFmagJsNHu5YSEkeprlrg
+          BG7RhYjpAUMFmehl49CDxj8rKyLwPhryUxo1q+N9RDauNG/CL3yUKNzCReFuaCwU
+          AIgRZ5dJG/Kka6p+Dmj68xlTGF1cmW7gwQoJJxWQsy5a8evoHgLUWqslh0nK7t/4
+          BkqqEdYZGqRY9BuWxoO2R74dh/a5buhjMuFUTV71PU3hDfd9pQ1/RYg/7gsKWnw6
+          5SpwcHLuUxOfrSQ2WYHa9gy59lQURywGSCvifisx8Xt0jx9JeZOePl/H8tnTN/mY
+          1t+b0bqaDHVDyqoS07729hSetcBZW9Y=
+          -----END CERTIFICATE-----
+          CERT
+          printf '%s\n' "$SOURCE_SHA" >"$RUNNER_TEMP/v7-reports/source-sha.txt"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/v7-plaintext.tar.gz" v7-reports
+          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/v7-plaintext.tar.gz" -outform DER -out "$RUNNER_TEMP/v7-report.cms" "$RUNNER_TEMP/v7-cert.pem"
+          test -s "$RUNNER_TEMP/v7-report.cms"
+          rm -f "$RUNNER_TEMP/v7-plaintext.tar.gz"
+      - name: Upload encrypted report only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v7-encrypted-report
+          path: ${{ runner.temp }}/v7-report.cms
+          retention-days: 3
+          if-no-files-found: error
