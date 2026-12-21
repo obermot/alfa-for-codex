@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      SOURCE_SHA: cdc135c8adc83db8644532850987bb5aa410bdab
+      SOURCE_SHA: e99c701a7d75a668711cfed93ff66f3fe4695df4
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: cdc135c8adc83db8644532850987bb5aa410bdab
+          ref: e99c701a7d75a668711cfed93ff66f3fe4695df4
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -74,6 +74,13 @@ jobs:
             --tests '*FinalFeedback029V7UiTest.compactAlarmUsesV7SeparateNameTaskAndClockInk' \
             --tests '*FinalAlarmPresentationPolicyTest' \
             --tests '*FinalCompactNativeTypographyTest' \
+            --tests '*FinalFeedback029V7UiTest.settingsVoiceAndLanguageUseV7OptionCaptionInks' \
+            --tests '*FinalFeedback029V7UiTest.settingsVolumeUsesV7PaletteWithoutChangingEditorDefault' \
+            --tests '*FinalFeedback029V7UiTest.textEditorsUseV7CompletionPanelAndMemoSelectedTabInBothThemes' \
+            --tests '*FinalFeedback029V7UiTest.memoDoneIsASeparateFullWidthActionAndPreservesItsCallback' \
+            --tests '*FinalFeedback029V7UiTest.reminderAndNoteEditorsHaveSeparateV7ActionsAndTextStaysInsideTheirPanel' \
+            --tests '*FinalFeedback029V7UiTest.memoActionKeepsFortySourcePixelsAboveEveryActualImeFrame' \
+            --tests '*FinalFeedback029V7UiTest.unchangedMemoReaderExtendsToTheBottomWithoutOpeningTheKeyboard' \
             --tests '*FinalFeedback029V7UiTest.compactRepeatLabelUsesV7Page80InkInBothThemes' \
             --tests '*FinalFeedback029V7UiTest.fullAlarmSaveDrawableUsesV7Page86FieldAndMarkSwatches' \
             --tests '*FinalAlarmScreenPolicyTest' \
@@ -104,7 +111,7 @@ jobs:
               for k in counts:
                   counts[k] += int(root.attrib.get(k,0))
           print("Aggregate test counts:", counts)
-          if counts["tests"] != 43 or counts["failures"] or counts["errors"] or counts["skipped"]:
+          if counts["tests"] != 50 or counts["failures"] or counts["errors"] or counts["skipped"]:
               raise SystemExit(1)
           PY
           test "$rc" -eq 0
