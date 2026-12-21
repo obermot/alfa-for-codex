@@ -16,7 +16,6 @@ jobs:
     timeout-minutes: 45
     env:
       SOURCE_SHA: a6fb23692d6d3b76d7d8f2b2581927233c1d4f1d
-      GRADLE_USER_HOME: ${{ runner.temp }}/v7-gradle-home
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
@@ -50,6 +49,7 @@ jobs:
             unzip -q gradle-8.13-bin.zip
             "$RUNNER_TEMP/gradle-8.13/bin/gradle" --version
           ) >"$RUNNER_TEMP/v7-reports/toolchain.log" 2>&1 || { echo "Toolchain preparation failed; see encrypted report."; exit 1; }
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/v7-gradle-home" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
