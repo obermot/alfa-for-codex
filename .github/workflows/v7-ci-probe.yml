@@ -11,17 +11,17 @@ concurrency:
   group: v7-isolated-verification
   cancel-in-progress: false
 jobs:
-  verify:
+  preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
-      SOURCE_SHA: e39d545d0d661a2c85e9f73af228645a25cf48be
+      SOURCE_SHA: 9a6ac3d8bad3ecfc949d2c55b9752464e4e8148b
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: e39d545d0d661a2c85e9f73af228645a25cf48be
+          ref: 9a6ac3d8bad3ecfc949d2c55b9752464e4e8148b
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -94,85 +94,247 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/v7-py"
           "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "V7 source integrity failed; encrypted details retained."; exit 1; }
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint.txt"
+          test "$(wc -c < "$RUNNER_TEMP/v7-reports/source-fingerprint.txt")" -eq 65
           echo "V7 source integrity passed. No visual acceptance implied."
-      - name: Verify owner permission-count decision in all languages and themes
-        id: owner_test
+      - name: Verify final Ukrainian captions and permission status
         if: steps.compile.outcome == 'success' && steps.integrity.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest --tests '*FinalPermissionAccessTest' --tests '*FinalSettingsDisclosureMatrixTest' --tests '*FinalSettingsContextVoiceUiTest' >"$RUNNER_TEMP/v7-reports/owner-tests.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest --tests '*FinalUiLanguageTest' --tests '*FinalUiLanguageComposeTest' --tests '*FinalDiagnosticV7UiTest' --tests '*FinalSettingsDisclosureMatrixTest' --tests '*FinalPermissionAccessTest' >"$RUNNER_TEMP/v7-reports/final-caption-tests.log" 2>&1
           rc=$?
           set -e
-          if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/owner-results"; fi
+          if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/final-caption-results"; fi
           python3 - <<'PY'
           import os,xml.etree.ElementTree as ET
           from pathlib import Path
           counts=dict(tests=0,failures=0,errors=0,skipped=0)
-          for f in (Path(os.environ["RUNNER_TEMP"])/"v7-reports"/"owner-results").glob("TEST-*.xml"):
+          for f in (Path(os.environ["RUNNER_TEMP"])/"v7-reports"/"final-caption-results").glob("TEST-*.xml"):
               root=ET.parse(f).getroot()
               for key in counts: counts[key]+=int(root.attrib.get(key,0))
-          print("Owner permission regression:",counts)
+          print("Final caption regression:",counts)
           if counts["tests"]==0 or any(counts[k] for k in ("failures","errors","skipped")): raise SystemExit(1)
           PY
           test "$rc" -eq 0
-      - name: Capture affected settings family at exact current revision
-        if: always() && steps.compile.outcome == 'success' && steps.integrity.outcome == 'success'
+      - name: Run lint on final source
+        if: always() && steps.compile.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
           umask 077
+          gradle --no-daemon --console=plain --max-workers=2 --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint failed; encrypted details retained."; exit 1; }
+          echo "Lint passed."
+      - name: Encrypt detailed logs
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/v7-reports"
+          cat >"$RUNNER_TEMP/v7-cert.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
+          BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
+          Fw0yNjEyMjExNTM5NTlaFw0yNzAxMjAxNTM5NTlaMCoxKDAmBgNVBAMMH05lemFi
+          dWRrYSBWNyByZXZpZXcgMjAyNjEyMjEgUjIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
+          jwAwggGKAoIBgQDjZyaiDTeKJNh0HaKyQEJkEJsfTQAQIqVcGMGGv+egStuKEDl6
+          if+YIpv8O/wyx+JAzLC7O/phryF7BtYDsn2N4HjHSIINxli3Z5QTsNgRz5UMuXiQ
+          mMofDkqpow4Vu/VxjlkAukzrQvEMhs/6kngG4gX9qHTzeT1YdCraskzlNH8tU9pW
+          BzviBNz0s/I8uSnH2uGVfeoA0G/ehWxGQkOYtQNknGDVtwo3AUMyrP9QVQJivSmX
+          FSlRo+KpezinuTsb82tNvyW9xPFFsp18+k83sVxG54FjkEwIDsohpjwUZKtSFaLA
+          0XHNem9GJ08PiQD3NBymfcS2CKFBJnBOTDN+oR12jW7HppZrwgXWABlIcl+D0otW
+          AuEc5x5uP79RTWGHgtyohy3Fppy74IoH5exlcvpDBXcgwYF7g4QwQlUgXenmnfHF
+          ZB9svEE2Qn9BydOi65+sDRXQrz4qOjhjk0W04j49WRnfP6kK65t0DCq+gr9lp96E
+          xmI6jefzgfqSz4cCAwEAAaNTMFEwHQYDVR0OBBYEFINoEIqtSXzD4PuuitItCIkH
+          A1NkMB8GA1UdIwQYMBaAFINoEIqtSXzD4PuuitItCIkHA1NkMA8GA1UdEwEB/wQF
+          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHXZLNhmBHMeiCtQHKrkC9qq4eKWC8G0
+          jEjy939eZlkbEwFkV623Z2eo18Af9jrLWJyI1j4uU0+SN5/86dRidMRS7O8HGcBE
+          uis7dhHSBlbyqnZScAeZgfjsFUlo0XFhwecgEQPy/+GuA1EMrbGRFP9X3IFXZ4u8
+          NrsApTp9JpKs4HNYCnfSwBc77Tu89pElymSRM7RhfIgxNAS+f/gMXghvd5wUMmWr
+          hvMDM8aZai/3HBzjAxKaw/qzKYTe+vAvG1I/Ww5VZoUQzIwc98MUNT6VO/lB2sx4
+          hFQezEQrp/QdJ/e4DCRGMIoP7pvCRat3Xc/lVcAqYZ5ZsetPMDyrGDmYPAIUn+eF
+          gG7JP6Z4JTFgqTvXa6bxeFRts+JPOKQiR6+bg73QQHPDt3onavy4O5evZ8CgD6+l
+          epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
+          yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
+          -----END CERTIFICATE-----
+          CERT
+          printf '%s\n' "$SOURCE_SHA" >"$RUNNER_TEMP/v7-reports/source-sha.txt"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/v7-plaintext.tar.gz" v7-reports
+          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/v7-plaintext.tar.gz" -outform DER -out "$RUNNER_TEMP/v7-report.cms" "$RUNNER_TEMP/v7-cert.pem"
+          test -s "$RUNNER_TEMP/v7-report.cms"
+          rm -f "$RUNNER_TEMP/v7-plaintext.tar.gz"
+      - name: Upload encrypted report only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v7-encrypted-final-caption-preflight
+          path: ${{ runner.temp }}/v7-report.cms
+          retention-days: 3
+          if-no-files-found: error
+
+  verify:
+    needs: preflight
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        theme: [light, dark]
+        language: [ru, uk, en]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      SOURCE_SHA: 9a6ac3d8bad3ecfc949d2c55b9752464e4e8148b
+    steps:
+      - name: Check out exact private revision
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/nezabudka-for-codex
+          ref: 9a6ac3d8bad3ecfc949d2c55b9752464e4e8148b
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Prepare isolated toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/v7-reports"
+          (
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            test -n "${JAVA_HOME_17_X64:-}"
+            test -x "$JAVA_HOME_17_X64/bin/java"
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+            export PATH="$JAVA_HOME/bin:$PATH"
+            java -version
+            test -d "$ANDROID_HOME"
+            if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
+              "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+            fi
+            cd "$RUNNER_TEMP"
+            curl --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
+            curl --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip.sha256 https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256
+            printf '%s  gradle-8.13-bin.zip\n' "$(cat gradle-8.13-bin.zip.sha256)" | sha256sum --check
+            unzip -q gradle-8.13-bin.zip
+            "$RUNNER_TEMP/gradle-8.13/bin/gradle" --version
+          ) >"$RUNNER_TEMP/v7-reports/toolchain.log" 2>&1 || { echo "Toolchain preparation failed; see encrypted report."; exit 1; }
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/v7-gradle-home" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
+          echo "Toolchain preparation completed."
+      - name: Compile production and test sources
+        id: compile
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! gradle --no-daemon --console=plain --max-workers=2 :app:compileDebugKotlin :app:compileDebugUnitTestKotlin >"$RUNNER_TEMP/v7-reports/compile.log" 2>&1; then
+            python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          log = Path(os.environ["RUNNER_TEMP"]+"/v7-reports/compile.log").read_text(errors="replace")
+          known = {"FinalCalendarCorelScreen.kt":"calendar-renderer", "FinalExactRepeatStateVisual.kt":"repeat-renderer", "FinalFeedback029V7UiTest.kt":"schedule-test", "FinalDiagnosticScreens.kt":"diagnostic-renderer", "FinalDiagnosticTextStyle.kt":"diagnostic-style", "FinalDiagnosticV7UiTest.kt":"diagnostic-ui-test", "FinalDiagnosticTextStyleTest.kt":"diagnostic-style-test"}
+          categories = [("unresolved reference","UNRESOLVED_REFERENCE"),("argument type mismatch","ARGUMENT_TYPE_MISMATCH"),("type mismatch","TYPE_MISMATCH"),("no value passed","MISSING_ARGUMENT"),("cannot find a parameter","UNKNOWN_PARAMETER"),("too many arguments","EXTRA_ARGUMENT"),("overload resolution ambiguity","AMBIGUOUS_OVERLOAD"),("syntax error","SYNTAX_ERROR"),("cannot infer","TYPE_INFERENCE"),("conflicting overloads","CONFLICTING_OVERLOAD"),("is invisible","VISIBILITY"),("internal","VISIBILITY")]
+          seen = set()
+          for line in log.splitlines():
+              if not line.startswith("e:"): continue
+              m = re.search(r"([A-Za-z0-9_]+\.kt):(\d+):(\d+)",line)
+              label = known.get(m.group(1),"other-source") if m else "other-source"
+              category = next((v for k,v in categories if k in line.lower()),"OTHER_COMPILER_ERROR")
+              location = int(m.group(2)) if m and label != "other-source" else 0
+              seen.add((label, location, category))
+          for row in sorted(seen)[:20]: print("Compile category:", *row)
+          for task,label in [("compileDebugKotlin","PRODUCTION"),("compileDebugUnitTestKotlin","TEST")]:
+              if re.search(r"Task\s+:[^\s]+:"+task+r"\s+FAILED",log): print("Failed phase:",label)
+          for signature,label in [("Could not resolve","DEPENDENCY_RESOLUTION"),("Could not GET","NETWORK"),("OutOfMemoryError","MEMORY"),("Gradle build daemon disappeared","DAEMON_EXIT"),("No space left","DISK"),("SDK location not found","SDK")]:
+              if signature in log: print("Build category:",label)
+          if not seen: print("No classified Kotlin source diagnostic; encrypted details retained.")
+          PY
+            exit 1
+          fi
+          echo "Compilation passed."
+      - name: Verify V7 source integrity
+        id: integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -m venv "$RUNNER_TEMP/v7-py"
+          "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "V7 source integrity failed; encrypted details retained."; exit 1; }
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint.txt"
+          test "$(wc -c < "$RUNNER_TEMP/v7-reports/source-fingerprint.txt")" -eq 65
+          echo "V7 source integrity passed. No visual acceptance implied."
+      - name: Capture complete V7 profile matrix without approving candidates
+        id: visual_matrix
+        shell: bash
+        env:
+          NEZ_UI_THEME: ${{ matrix.theme }}
+          NEZ_UI_LANGUAGE: ${{ matrix.language }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/candidates/$NEZ_UI_THEME/$NEZ_UI_LANGUAGE"
+          mkdir -p "$NEZ_V7_CAPTURE_DIR"
           failed=0
-          for theme in light dark; do
-            for language in ru uk en; do
-              export NEZ_UI_THEME="$theme" NEZ_UI_LANGUAGE="$language"
-              export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/candidates/$theme/$language"
-              mkdir -p "$NEZ_V7_CAPTURE_DIR"
-              for profile in reference owner short; do
-                export NEZ_V7_PAGES="63,71,72,73,74,75,76,77,78"
-                set +e
-                gradle --no-daemon --console=plain --max-workers=2 -I docs/v7-93-adaptation-20261219/capture-about.init.gradle :app:testDebugUnitTest --tests "*FinalPdf87GoldenTest.${profile}Candidates" -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/capture-$theme-$language-$profile.log" 2>&1
-                rc=$?
-                set -e
-                echo "Owner capture: $theme $language $profile exit=$rc"
-                if [ "$rc" != 0 ]; then failed=1; fi
-              done
-              for profile in Reference Owner Short; do
-                export NEZ_V7_PAGES="71"
-                set +e
-                gradle --no-daemon --console=plain --max-workers=2 -I docs/v7-93-adaptation-20261219/capture-about.init.gradle :app:testDebugUnitTest --tests "*FinalPdf87GoldenTest.closed${profile}Candidates" -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/capture-$theme-$language-closed-$profile.log" 2>&1
-                rc=$?
-                set -e
-                echo "Owner capture: $theme $language closed-$profile exit=$rc"
-                if [ "$rc" != 0 ]; then failed=1; fi
-              done
+          capture() {
+            local method="$1" label="$2" pages="$3" report rc
+            export NEZ_V7_PAGES="$pages"
+            report="$RUNNER_TEMP/v7-reports/capture-$label.log"
+            rm -rf app/build/test-results/testDebugUnitTest
+            set +e
+            gradle --no-daemon --console=plain --max-workers=2 -I docs/v7-93-adaptation-20261219/capture-about.init.gradle :app:testDebugUnitTest --tests "*FinalPdf87GoldenTest.$method" -PpdfVisualMode=record >"$report" 2>&1
+            rc=$?
+            set -e
+            if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/capture-results-$label"; fi
+            echo "Capture group: $NEZ_UI_THEME $NEZ_UI_LANGUAGE $label exit=$rc"
+            if [ "$rc" != 0 ]; then failed=1; fi
+          }
+          for profile in reference owner short; do
+            for span in 1-50 51-51 52-61 62-62 63-70 71-78 79-93; do
+              first="${span%-*}"
+              last="${span#*-}"
+              pages="$(seq -s, "$first" "$last")"
+              capture "${profile}Candidates" "$profile-$span" "$pages"
             done
           done
+          for profile in Reference Owner Short; do
+            capture "closed${profile}Candidates" "closed-$profile" "2,10,11,19,20,24,39,71"
+          done
+          capture actualCompactOverlayCandidates native-compact "79,80"
+          unset NEZ_V7_PAGES
           "$RUNNER_TEMP/v7-py/bin/python" - <<'PY'
           import os,json,hashlib
           from pathlib import Path
           from PIL import Image
-          root=Path(os.environ["RUNNER_TEMP"])/"v7-reports"
+          root=Path(os.environ["NEZ_V7_CAPTURE_DIR"])
+          theme,lang=os.environ["NEZ_UI_THEME"],os.environ["NEZ_UI_LANGUAGE"]
           records=[]
           missing=[]
-          for theme in ("light","dark"):
-              for lang in ("ru","uk","en"):
-                  for profile in ("reference","owner","short"):
-                      for page,kind in [(p,profile) for p in (63,71,72,73,74,75,76,77,78)]+[(71,"closed-"+profile)]:
-                          name=f"{theme}/{lang}/page-{page:02d}-{kind}.png"
-                          path=root/"candidates"/name
-                          if not path.is_file():
-                              missing.append(name)
-                              continue
-                          with Image.open(path) as im:
-                              size=im.size
-                              im.verify()
-                          records.append(dict(page=page,theme=theme,language=lang,profile=kind,image=name,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),width=size[0],height=size[1]))
-          (root/"owner-matrix-index.json").write_text(json.dumps(dict(status="UNREVIEWED",source_sha=os.environ["SOURCE_SHA"],expected=180,generated=len(records),missing=missing,cases=records),indent=2)+"\n")
-          print("Affected settings matrix:",len(records),"/ 180")
-          if missing or len(records)!=180: raise SystemExit(1)
+          expected=[]
+          for profile in ("reference","owner","short"):
+              expected += [(p,profile) for p in range(1,94)]
+              expected += [(p,"closed-"+profile) for p in (2,10,11,19,20,24,39,71)]
+              expected += [(p,"overlay-"+profile) for p in (79,80)]
+          for page,profile in expected:
+              name=f"page-{page:02d}-{profile}.png"
+              path=root/name
+              if not path.is_file():
+                  missing.append(name)
+                  continue
+              with Image.open(path) as im:
+                  size=im.size
+                  im.verify()
+              records.append(dict(page=page,theme=theme,language=lang,profile=profile,image=name,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),width=size[0],height=size[1]))
+          out=Path(os.environ["RUNNER_TEMP"])/"v7-reports"/"matrix-index.json"
+          fingerprint=(out.parent/"source-fingerprint.txt").read_text().strip()
+          assert len(fingerprint)==64
+          out.write_text(json.dumps(dict(status="UNREVIEWED",source_sha=os.environ["SOURCE_SHA"],source_fingerprint=fingerprint,expected=len(expected),generated=len(records),missing=missing,cases=records),indent=2)+"\n")
+          print("Candidate matrix:",theme,lang,len(records),"/",len(expected))
+          if missing: raise SystemExit(1)
           PY
           test "$failed" -eq 0
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
@@ -220,7 +382,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-owner-permission-count-20261221
+          name: v7-encrypted-matrix-${{ matrix.theme }}-${{ matrix.language }}
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
