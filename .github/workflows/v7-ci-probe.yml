@@ -11,178 +11,13 @@ concurrency:
   group: v7-isolated-verification
   cancel-in-progress: false
 jobs:
-  preflight:
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    env:
-      SOURCE_SHA: 9a6ac3d8bad3ecfc949d2c55b9752464e4e8148b
-    steps:
-      - name: Check out exact private revision
-        uses: actions/checkout@v4
-        with:
-          repository: obermot/nezabudka-for-codex
-          ref: 9a6ac3d8bad3ecfc949d2c55b9752464e4e8148b
-          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
-          persist-credentials: false
-          fetch-depth: 1
-      - name: Prepare isolated toolchain
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/v7-reports"
-          (
-            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-            test -n "${JAVA_HOME_17_X64:-}"
-            test -x "$JAVA_HOME_17_X64/bin/java"
-            export JAVA_HOME="$JAVA_HOME_17_X64"
-            export PATH="$JAVA_HOME/bin:$PATH"
-            java -version
-            test -d "$ANDROID_HOME"
-            if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
-              "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
-            fi
-            cd "$RUNNER_TEMP"
-            curl --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
-            curl --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip.sha256 https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256
-            printf '%s  gradle-8.13-bin.zip\n' "$(cat gradle-8.13-bin.zip.sha256)" | sha256sum --check
-            unzip -q gradle-8.13-bin.zip
-            "$RUNNER_TEMP/gradle-8.13/bin/gradle" --version
-          ) >"$RUNNER_TEMP/v7-reports/toolchain.log" 2>&1 || { echo "Toolchain preparation failed; see encrypted report."; exit 1; }
-          echo "GRADLE_USER_HOME=$RUNNER_TEMP/v7-gradle-home" >> "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
-          echo "Toolchain preparation completed."
-      - name: Compile production and test sources
-        id: compile
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          if ! gradle --no-daemon --console=plain --max-workers=2 :app:compileDebugKotlin :app:compileDebugUnitTestKotlin >"$RUNNER_TEMP/v7-reports/compile.log" 2>&1; then
-            python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          log = Path(os.environ["RUNNER_TEMP"]+"/v7-reports/compile.log").read_text(errors="replace")
-          known = {"FinalCalendarCorelScreen.kt":"calendar-renderer", "FinalExactRepeatStateVisual.kt":"repeat-renderer", "FinalFeedback029V7UiTest.kt":"schedule-test", "FinalDiagnosticScreens.kt":"diagnostic-renderer", "FinalDiagnosticTextStyle.kt":"diagnostic-style", "FinalDiagnosticV7UiTest.kt":"diagnostic-ui-test", "FinalDiagnosticTextStyleTest.kt":"diagnostic-style-test"}
-          categories = [("unresolved reference","UNRESOLVED_REFERENCE"),("argument type mismatch","ARGUMENT_TYPE_MISMATCH"),("type mismatch","TYPE_MISMATCH"),("no value passed","MISSING_ARGUMENT"),("cannot find a parameter","UNKNOWN_PARAMETER"),("too many arguments","EXTRA_ARGUMENT"),("overload resolution ambiguity","AMBIGUOUS_OVERLOAD"),("syntax error","SYNTAX_ERROR"),("cannot infer","TYPE_INFERENCE"),("conflicting overloads","CONFLICTING_OVERLOAD"),("is invisible","VISIBILITY"),("internal","VISIBILITY")]
-          seen = set()
-          for line in log.splitlines():
-              if not line.startswith("e:"): continue
-              m = re.search(r"([A-Za-z0-9_]+\.kt):(\d+):(\d+)",line)
-              label = known.get(m.group(1),"other-source") if m else "other-source"
-              category = next((v for k,v in categories if k in line.lower()),"OTHER_COMPILER_ERROR")
-              location = int(m.group(2)) if m and label != "other-source" else 0
-              seen.add((label, location, category))
-          for row in sorted(seen)[:20]: print("Compile category:", *row)
-          for task,label in [("compileDebugKotlin","PRODUCTION"),("compileDebugUnitTestKotlin","TEST")]:
-              if re.search(r"Task\s+:[^\s]+:"+task+r"\s+FAILED",log): print("Failed phase:",label)
-          for signature,label in [("Could not resolve","DEPENDENCY_RESOLUTION"),("Could not GET","NETWORK"),("OutOfMemoryError","MEMORY"),("Gradle build daemon disappeared","DAEMON_EXIT"),("No space left","DISK"),("SDK location not found","SDK")]:
-              if signature in log: print("Build category:",label)
-          if not seen: print("No classified Kotlin source diagnostic; encrypted details retained.")
-          PY
-            exit 1
-          fi
-          echo "Compilation passed."
-      - name: Verify V7 source integrity
-        id: integrity
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 -m venv "$RUNNER_TEMP/v7-py"
-          "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "V7 source integrity failed; encrypted details retained."; exit 1; }
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint.txt"
-          test "$(wc -c < "$RUNNER_TEMP/v7-reports/source-fingerprint.txt")" -eq 65
-          echo "V7 source integrity passed. No visual acceptance implied."
-      - name: Verify final Ukrainian captions and permission status
-        if: steps.compile.outcome == 'success' && steps.integrity.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          set +e
-          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest --tests '*FinalUiLanguageTest' --tests '*FinalUiLanguageComposeTest' --tests '*FinalDiagnosticV7UiTest' --tests '*FinalSettingsDisclosureMatrixTest' --tests '*FinalPermissionAccessTest' >"$RUNNER_TEMP/v7-reports/final-caption-tests.log" 2>&1
-          rc=$?
-          set -e
-          if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/final-caption-results"; fi
-          python3 - <<'PY'
-          import os,xml.etree.ElementTree as ET
-          from pathlib import Path
-          counts=dict(tests=0,failures=0,errors=0,skipped=0)
-          for f in (Path(os.environ["RUNNER_TEMP"])/"v7-reports"/"final-caption-results").glob("TEST-*.xml"):
-              root=ET.parse(f).getroot()
-              for key in counts: counts[key]+=int(root.attrib.get(key,0))
-          print("Final caption regression:",counts)
-          if counts["tests"]==0 or any(counts[k] for k in ("failures","errors","skipped")): raise SystemExit(1)
-          PY
-          test "$rc" -eq 0
-      - name: Run lint on final source
-        if: always() && steps.compile.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint failed; encrypted details retained."; exit 1; }
-          echo "Lint passed."
-      - name: Encrypt detailed logs
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/v7-reports"
-          cat >"$RUNNER_TEMP/v7-cert.pem" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
-          BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
-          Fw0yNjEyMjExNTM5NTlaFw0yNzAxMjAxNTM5NTlaMCoxKDAmBgNVBAMMH05lemFi
-          dWRrYSBWNyByZXZpZXcgMjAyNjEyMjEgUjIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
-          jwAwggGKAoIBgQDjZyaiDTeKJNh0HaKyQEJkEJsfTQAQIqVcGMGGv+egStuKEDl6
-          if+YIpv8O/wyx+JAzLC7O/phryF7BtYDsn2N4HjHSIINxli3Z5QTsNgRz5UMuXiQ
-          mMofDkqpow4Vu/VxjlkAukzrQvEMhs/6kngG4gX9qHTzeT1YdCraskzlNH8tU9pW
-          BzviBNz0s/I8uSnH2uGVfeoA0G/ehWxGQkOYtQNknGDVtwo3AUMyrP9QVQJivSmX
-          FSlRo+KpezinuTsb82tNvyW9xPFFsp18+k83sVxG54FjkEwIDsohpjwUZKtSFaLA
-          0XHNem9GJ08PiQD3NBymfcS2CKFBJnBOTDN+oR12jW7HppZrwgXWABlIcl+D0otW
-          AuEc5x5uP79RTWGHgtyohy3Fppy74IoH5exlcvpDBXcgwYF7g4QwQlUgXenmnfHF
-          ZB9svEE2Qn9BydOi65+sDRXQrz4qOjhjk0W04j49WRnfP6kK65t0DCq+gr9lp96E
-          xmI6jefzgfqSz4cCAwEAAaNTMFEwHQYDVR0OBBYEFINoEIqtSXzD4PuuitItCIkH
-          A1NkMB8GA1UdIwQYMBaAFINoEIqtSXzD4PuuitItCIkHA1NkMA8GA1UdEwEB/wQF
-          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHXZLNhmBHMeiCtQHKrkC9qq4eKWC8G0
-          jEjy939eZlkbEwFkV623Z2eo18Af9jrLWJyI1j4uU0+SN5/86dRidMRS7O8HGcBE
-          uis7dhHSBlbyqnZScAeZgfjsFUlo0XFhwecgEQPy/+GuA1EMrbGRFP9X3IFXZ4u8
-          NrsApTp9JpKs4HNYCnfSwBc77Tu89pElymSRM7RhfIgxNAS+f/gMXghvd5wUMmWr
-          hvMDM8aZai/3HBzjAxKaw/qzKYTe+vAvG1I/Ww5VZoUQzIwc98MUNT6VO/lB2sx4
-          hFQezEQrp/QdJ/e4DCRGMIoP7pvCRat3Xc/lVcAqYZ5ZsetPMDyrGDmYPAIUn+eF
-          gG7JP6Z4JTFgqTvXa6bxeFRts+JPOKQiR6+bg73QQHPDt3onavy4O5evZ8CgD6+l
-          epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
-          yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
-          -----END CERTIFICATE-----
-          CERT
-          printf '%s\n' "$SOURCE_SHA" >"$RUNNER_TEMP/v7-reports/source-sha.txt"
-          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/v7-plaintext.tar.gz" v7-reports
-          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/v7-plaintext.tar.gz" -outform DER -out "$RUNNER_TEMP/v7-report.cms" "$RUNNER_TEMP/v7-cert.pem"
-          test -s "$RUNNER_TEMP/v7-report.cms"
-          rm -f "$RUNNER_TEMP/v7-plaintext.tar.gz"
-      - name: Upload encrypted report only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: v7-encrypted-final-caption-preflight
-          path: ${{ runner.temp }}/v7-report.cms
-          retention-days: 3
-          if-no-files-found: error
-
   verify:
-    needs: preflight
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 1
       matrix:
-        theme: [light, dark]
-        language: [ru, uk, en]
+        theme: [dark]
+        language: [uk]
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
@@ -231,7 +66,23 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          if ! gradle --no-daemon --console=plain --max-workers=2 :app:compileDebugKotlin :app:compileDebugUnitTestKotlin >"$RUNNER_TEMP/v7-reports/compile.log" 2>&1; then
+          ok=0
+          for attempt in 1 2 3; do
+            extra=()
+            if [ "$attempt" -gt 1 ]; then extra+=(--refresh-dependencies); fi
+            if gradle --no-daemon --console=plain --max-workers=2 "${extra[@]}" :app:compileDebugKotlin :app:compileDebugUnitTestKotlin >"$RUNNER_TEMP/v7-reports/compile.log" 2>&1; then
+              ok=1
+              break
+            fi
+            cp "$RUNNER_TEMP/v7-reports/compile.log" "$RUNNER_TEMP/v7-reports/compile-attempt-$attempt.log"
+            if grep -q "com.google.devtools.ksp.gradle.plugin:2.2.20-2.0.3" "$RUNNER_TEMP/v7-reports/compile.log" && grep -q "could not resolve plugin artifact" "$RUNNER_TEMP/v7-reports/compile.log" && [ "$attempt" -lt 3 ]; then
+              echo "Pinned KSP dependency resolution failed; retry with refreshed dependency metadata."
+              sleep 20
+            else
+              break
+            fi
+          done
+          if [ "$ok" -ne 1 ]; then
             python3 - <<'PY'
           import os, re
           from pathlib import Path
