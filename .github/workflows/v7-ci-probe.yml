@@ -1,4 +1,4 @@
-name: V7 isolated Android verification
+name: V7 isolated compatibility verification
 on:
   push:
     branches:
@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 100
     env:
-      SOURCE_SHA: 252196cd9c392cabaf5c99209666d0df34cda392
+      SOURCE_SHA: 39ee31c9f86808c0e126ae68b093200e60c660b0
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 252196cd9c392cabaf5c99209666d0df34cda392
+          ref: 39ee31c9f86808c0e126ae68b093200e60c660b0
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -54,86 +54,65 @@ jobs:
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
           echo "Toolchain preparation completed."
-      - name: Compile production and test sources
-        id: compile
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          ok=0
-          for attempt in 1 2 3; do
-            extra=()
-            if [ "$attempt" -gt 1 ]; then extra+=(--refresh-dependencies); fi
-            if gradle --no-daemon --console=plain --max-workers=2 "${extra[@]}" :app:compileDebugKotlin :app:compileDebugUnitTestKotlin >"$RUNNER_TEMP/v7-reports/compile.log" 2>&1; then
-              ok=1
-              break
-            fi
-            cp "$RUNNER_TEMP/v7-reports/compile.log" "$RUNNER_TEMP/v7-reports/compile-attempt-$attempt.log"
-            if grep -q "com.google.devtools.ksp.gradle.plugin:2.2.20-2.0.3" "$RUNNER_TEMP/v7-reports/compile.log" && grep -q "could not resolve plugin artifact" "$RUNNER_TEMP/v7-reports/compile.log" && [ "$attempt" -lt 3 ]; then
-              echo "Pinned KSP dependency resolution failed; retry with refreshed dependency metadata."
-              sleep 20
-            else
-              break
-            fi
-          done
-          if [ "$ok" -ne 1 ]; then
-            python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          log = Path(os.environ["RUNNER_TEMP"]+"/v7-reports/compile.log").read_text(errors="replace")
-          known = {"FinalCalendarCorelScreen.kt":"calendar-renderer", "FinalExactRepeatStateVisual.kt":"repeat-renderer", "FinalFeedback029V7UiTest.kt":"schedule-test", "FinalDiagnosticScreens.kt":"diagnostic-renderer", "FinalDiagnosticTextStyle.kt":"diagnostic-style", "FinalDiagnosticV7UiTest.kt":"diagnostic-ui-test", "FinalDiagnosticTextStyleTest.kt":"diagnostic-style-test"}
-          categories = [("unresolved reference","UNRESOLVED_REFERENCE"),("argument type mismatch","ARGUMENT_TYPE_MISMATCH"),("type mismatch","TYPE_MISMATCH"),("no value passed","MISSING_ARGUMENT"),("cannot find a parameter","UNKNOWN_PARAMETER"),("too many arguments","EXTRA_ARGUMENT"),("overload resolution ambiguity","AMBIGUOUS_OVERLOAD"),("syntax error","SYNTAX_ERROR"),("cannot infer","TYPE_INFERENCE"),("conflicting overloads","CONFLICTING_OVERLOAD"),("is invisible","VISIBILITY"),("internal","VISIBILITY")]
-          seen = set()
-          for line in log.splitlines():
-              if not line.startswith("e:"): continue
-              m = re.search(r"([A-Za-z0-9_]+\.kt):(\d+):(\d+)",line)
-              label = known.get(m.group(1),"other-source") if m else "other-source"
-              category = next((v for k,v in categories if k in line.lower()),"OTHER_COMPILER_ERROR")
-              location = int(m.group(2)) if m and label != "other-source" else 0
-              seen.add((label, location, category))
-          for row in sorted(seen)[:20]: print("Compile category:", *row)
-          for task,label in [("compileDebugKotlin","PRODUCTION"),("compileDebugUnitTestKotlin","TEST")]:
-              if re.search(r"Task\s+:[^\s]+:"+task+r"\s+FAILED",log): print("Failed phase:",label)
-          for signature,label in [("Could not resolve","DEPENDENCY_RESOLUTION"),("Could not GET","NETWORK"),("OutOfMemoryError","MEMORY"),("Gradle build daemon disappeared","DAEMON_EXIT"),("No space left","DISK"),("SDK location not found","SDK")]:
-              if signature in log: print("Build category:",label)
-          if not seen: print("No classified Kotlin source diagnostic; encrypted details retained.")
-          PY
-            exit 1
-          fi
-          echo "Compilation passed."
-      - name: Verify V7 source integrity
-        id: integrity
+      - name: Verify sources and prepare bounded profile probes
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           python3 -m venv "$RUNNER_TEMP/v7-py"
           "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "V7 source integrity failed; encrypted details retained."; exit 1; }
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "Source integrity failed."; exit 1; }
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint.txt"
-          test "$(wc -c < "$RUNNER_TEMP/v7-reports/source-fingerprint.txt")" -eq 65
-          echo "V7 source integrity passed. No visual acceptance implied."
-      - name: Verify only corrected regression test
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_compatibility_probe.py prepare --out "$RUNNER_TEMP/v7-reports" >"$RUNNER_TEMP/v7-reports/prepare.log" 2>&1 || { echo "Probe preparation failed; encrypted details retained."; exit 1; }
+          echo "Source integrity and bounded probe preparation passed."
+      - name: Run only additional synthetic viewport compatibility probes
         shell: bash
         run: |
           set -euo pipefail
           umask 077
+          export NEZ_UI_THEME=light NEZ_UI_LANGUAGE=ru
+          export NEZ_V7_PAGES=2,7,10,19,23,25,39,63,68,75,78,81
+          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/captures"
+          mkdir -p "$NEZ_V7_CAPTURE_DIR"
+          ok=0
+          for attempt in 1 2; do
+            extra=()
+            if [ "$attempt" -gt 1 ]; then extra+=(--refresh-dependencies); fi
+            if gradle --no-daemon --console=plain --max-workers=2 "${extra[@]}" :app:testDebugUnitTest -PpdfVisualMode=record --tests 'com.nezabudka.testharness.FinalCompatibility*Probe.captureSelected' --tests 'com.nezabudka.testharness.FinalCompatibilityWideProbe.actualCompactOverlayCandidates' >"$RUNNER_TEMP/v7-reports/compatibility.log" 2>&1; then
+              ok=1
+              break
+            fi
+            cp "$RUNNER_TEMP/v7-reports/compatibility.log" "$RUNNER_TEMP/v7-reports/compatibility-attempt-$attempt.log"
+            if grep -q "com.google.devtools.ksp.gradle.plugin:2.2.20-2.0.3" "$RUNNER_TEMP/v7-reports/compatibility.log" && grep -q "could not resolve plugin artifact" "$RUNNER_TEMP/v7-reports/compatibility.log" && [ "$attempt" -eq 1 ]; then
+              echo "Pinned dependency resolution failed; one bounded refresh."
+            else
+              break
+            fi
+          done
+          mkdir -p "$RUNNER_TEMP/v7-reports/compatibility-xml"
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            find app/build/test-results/testDebugUnitTest -maxdepth 1 -name 'TEST-*.xml' -exec cp {} "$RUNNER_TEMP/v7-reports/compatibility-xml/" \;
+          fi
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest --tests 'com.nezabudka.testharness.FinalAlarmLaunchTimingTest' >"$RUNNER_TEMP/v7-reports/targeted.log" 2>&1
-          result=$?
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_compatibility_probe.py report --out "$RUNNER_TEMP/v7-reports" --captures "$NEZ_V7_CAPTURE_DIR" >"$RUNNER_TEMP/v7-reports/compatibility-report.log" 2>&1
+          report_status=$?
           set -e
-          mkdir -p "$RUNNER_TEMP/v7-reports/targeted-xml"
-          find app/build/test-results/testDebugUnitTest -maxdepth 1 -name 'TEST-*.xml' -exec cp {} "$RUNNER_TEMP/v7-reports/targeted-xml/" \;
           python3 - <<'PY'
-          import os, pathlib, xml.etree.ElementTree as ET
-          rows = [ET.parse(p).getroot() for p in pathlib.Path(os.environ['RUNNER_TEMP']+'/v7-reports/targeted-xml').glob('TEST-*.xml')]
-          counts = {k:sum(int(r.get(k,'0')) for r in rows) for k in ('tests','failures','errors','skipped')}
-          print('Targeted regression counts:',counts)
-          assert counts == {'tests':8,'failures':0,'errors':0,'skipped':0}, 'Targeted verification did not pass'
+          import json, os, pathlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"]+"/v7-reports/compatibility-result.json")
+          if not p.is_file():
+              print("Compatibility report incomplete; encrypted details retained.")
+          else:
+              j=json.loads(p.read_text())
+              print("Compatibility test counts:",j["test_counts"])
+              print("New fixture images:",len(j["cases"]),"/ 36; native compact:",len(j["native"]),"/ 6; dimension/missing issues:",len(j["issues"]))
           PY
-          test "$result" -eq 0
-          git diff --quiet HEAD -- .
-          echo "Targeted regression passed; no APK generated."
+          test "$ok" -eq 1
+          test "$report_status" -eq 0
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
+          cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
+          test -z "$(find app/build -type f -name '*.apk' -print -quit)"
+          echo "Additional simulated profile capture completed; no APK, no OEM acceptance."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -177,7 +156,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-targeted-closeout-252196c
+          name: v7-encrypted-compatibility-39ee31c
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
