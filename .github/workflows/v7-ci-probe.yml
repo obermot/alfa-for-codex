@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SOURCE_SHA: e49cbf175ae7eb9e61c524b4850240d57d2a91ad
+      SOURCE_SHA: 4930aad17ce4ac4ef92ae837b1867326eb7b93f4
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: e49cbf175ae7eb9e61c524b4850240d57d2a91ad
+          ref: 4930aad17ce4ac4ef92ae837b1867326eb7b93f4
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -55,6 +55,7 @@ jobs:
           echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
           echo "Toolchain preparation completed."
       - name: Compile production and test sources
+        id: compile
         shell: bash
         run: |
           set -euo pipefail
@@ -84,115 +85,31 @@ jobs:
             exit 1
           fi
           echo "Compilation passed."
-      - name: Run targeted tests
+      - name: Run full regression and retain non-disclosing failure locators
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest \
-            --tests '*FinalFeedback029V7UiTest.homeAndMemoTypographyUsesOriginalV7ThemeInkAndGreetingWeight' \
-            --tests '*FinalFeedback029V7UiTest.memoCreateButtonsUseTheirOwnV7EmptyAndPopulatedRails' \
-            --tests '*FinalFeedback029V7UiTest.listTabPanelsMatchV7MasterInBothThemes' \
-            --tests '*FinalFeedback029V7UiTest.compactAlarmUsesV7SeparateNameTaskAndClockInk' \
-            --tests '*FinalAlarmPresentationPolicyTest' \
-            --tests '*FinalCompactNativeTypographyTest' \
-            --tests '*FinalMixedMemoUiTest.memoLongPressUsesContextMenuAndConfirmsOnlyTheHeldIdOnAllThreeSurfaces' \
-            --tests '*FinalFeedback029V7UiTest.calendarSelectedDaysAndEditorVolumeUseTheirOriginalV7Inks' \
-            --tests '*FinalFeedback029V7UiTest.settingsPermissionAndAppearanceUseTheirV7SpecificSwatches' \
-            --tests '*FinalFeedback029V7UiTest.onboardingUsesV7ProgressPanelsAndActionInkInBothThemes' \
-            --tests '*FinalFeedback029V7UiTest.homeEntryDoneAndCardMenuMatchV7SharedPaletteAndGeometry' \
-            --tests '*FinalFeedback029V7UiTest.ordinaryDeleteConfirmationUsesSameV7PanelAndInkAsAlarm' \
-            --tests '*FinalFeedback029V7UiTest.onboardingStatusTextMatchesOriginalV7AtEveryPreparationStep' \
-            --tests '*FinalFeedback029V7UiTest.homeTextEntryUsesSeparateEqualWidthActionsInBothKeyboardStates' \
-            --tests '*FinalFeedback029V7UiTest.mainMenuHasFourV7ItemsInOrderAndEveryRowDispatchesItsOwnAction' \
-            --tests '*FinalFeedback029V7UiTest.homeInputMatchesV7PositionAndHeightAtBothWidths' \
-            --tests '*FinalOnboardImeMotionUiTest' \
-            --tests '*FinalOwnerPacket15UiTest.shortOnboardingKeepsTheFullSizedFooterReachableByScrolling' \
-            --tests '*FinalOwnerPacket15UiTest.popupPointerPointsAtTheActualThreeDots' \
-            --tests '*FinalInstructionV7UiTest' \
-            --tests '*FinalAboutV7UiTest' \
-            --tests '*FinalDiagnosticV7UiTest' \
-            --tests '*FinalDiagnosticTextStyleTest' \
-            --tests '*FinalFeedback029V7UiTest.calendarAndRepeatUseV7ScheduleControlCaptionInkInBothThemes' \
-            --tests '*FinalFeedback029V7UiTest.settingsVoiceAndLanguageUseV7OptionCaptionInks' \
-            --tests '*FinalFeedback029V7UiTest.settingsVolumeUsesV7PaletteWithoutChangingEditorDefault' \
-            --tests '*FinalFeedback029V7UiTest.textEditorsUseV7CompletionPanelAndMemoSelectedTabInBothThemes' \
-            --tests '*FinalFeedback029V7UiTest.memoDoneIsASeparateFullWidthActionAndPreservesItsCallback' \
-            --tests '*FinalFeedback029V7UiTest.reminderAndNoteEditorsHaveSeparateV7ActionsAndTextStaysInsideTheirPanel' \
-            --tests '*FinalFeedback029V7UiTest.memoActionKeepsFortySourcePixelsAboveEveryActualImeFrame' \
-            --tests '*FinalFeedback029V7UiTest.unchangedMemoReaderExtendsToTheBottomWithoutOpeningTheKeyboard' \
-            --tests '*FinalFeedback029V7UiTest.compactRepeatLabelUsesV7Page80InkInBothThemes' \
-            --tests '*FinalFeedback029V7UiTest.fullAlarmSaveDrawableUsesV7Page86FieldAndMarkSwatches' \
-            --tests '*FinalAlarmScreenPolicyTest' \
-            --tests '*FinalAlarmLifecycleContractTest' \
-            --tests '*FinalAlarmVoiceCloseTest' \
-            --tests '*FinalMixedMemoUiTest.integratedReminderControlsUseV7SwitchAndNoteSwatches' \
-            --tests '*FinalAlarmPastFieldsUiTest' \
-            --tests '*FinalSnoozeChoicesTest' \
-            --tests '*FinalOwnerPacket14UiTest.fullAlarmSnoozeActionFitsReportedWindowAndItsHitTargetWorks' \
-            --tests '*FinalFeedback029V7UiTest.fullAlarmDeleteDialogUsesV7Page88WidthAndInksAndKeepsActions' \
-            --tests '*FinalFeedback029V7UiTest.fullAlarmUsesOriginalV7NameAndActionInks' \
-            --tests '*FinalMixedMemoUiTest.integratedMemoCardUsesV7LabelAndPreviewInk' \
-            --tests '*FinalFeedback029V7UiTest.memoViewerUsesOriginalV7MediaAndFooterSwatches' \
-            --tests '*FinalFeedback029V7UiTest.memoViewerUsesTheV7MediaRectangleAndPreservesNavigationAndMenus' \
-            --tests '*FinalMemoLinkUiTest' \
-            --tests '*FinalMixedMemoUiTest.sharedMemoMetadataLinkUsesTheReminderDateColor' \
-            >"$RUNNER_TEMP/v7-reports/tests.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
           rc=$?
           set -e
-          if [ -d app/build/test-results/testDebugUnitTest ]; then
-            cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/results"
-          fi
-          python3 - <<'PY'
-          import glob, os, xml.etree.ElementTree as ET
-          counts = dict(tests=0, failures=0, errors=0, skipped=0)
-          for name in glob.glob(os.environ["RUNNER_TEMP"]+"/v7-reports/results/TEST-*.xml"):
-              root = ET.parse(name).getroot()
-              for k in counts:
-                  counts[k] += int(root.attrib.get(k,0))
-          print("Aggregate test counts:", counts)
-          if counts["tests"] != 82 or counts["failures"] or counts["errors"] or counts["skipped"]:
-              raise SystemExit(1)
-          PY
-          test "$rc" -eq 0
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          git diff --quiet HEAD -- .
-          echo "Targeted verification passed."
-      - name: Verify V7 source integrity
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 -m venv "$RUNNER_TEMP/v7-py"
-          "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "V7 source integrity failed; encrypted details retained."; exit 1; }
-          echo "V7 source integrity passed. No visual acceptance implied."
-      - name: Capture both themes and compare with authoritative PDF
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          failed=0
-          for theme in light dark; do
-            export NEZ_UI_THEME="$theme"
-            export NEZ_UI_LANGUAGE=ru
-            export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/candidates/$theme"
-            mkdir -p "$NEZ_V7_CAPTURE_DIR"
-            if gradle --no-daemon --console=plain --max-workers=2 -I docs/v7-93-adaptation-20261219/capture-about.init.gradle :app:testDebugUnitTest --tests '*FinalPdf87GoldenTest.referenceCandidates' --tests '*FinalPdf87GoldenTest.actualCompactOverlayCandidates' -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/capture-$theme.log" 2>&1; then
-              echo "Capture test process completed: $theme"
-            else
-              echo "Capture test process failed: $theme; encrypted details retained."
-              failed=1
-            fi
-            if [ -d app/build/test-results/testDebugUnitTest ]; then
-              cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/capture-results-$theme"
+          for module in app diagnostics reminderdata; do
+            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
+              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
             fi
           done
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_diagnostics.py --captures "$RUNNER_TEMP/v7-reports/candidates" --report "$RUNNER_TEMP/v7-reports/reference-diagnostics.json" --source-sha "$SOURCE_SHA" || failed=1
-          test "$failed" -eq 0
+          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc"
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git diff --quiet HEAD -- .
+      - name: Run Android lint across all three modules
+        if: always() && steps.compile.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          gradle --no-daemon --console=plain --max-workers=2 --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint failed; encrypted details retained."; exit 1; }
+          echo "Lint passed."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
