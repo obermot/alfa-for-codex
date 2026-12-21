@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SOURCE_SHA: 858004e1e70eeffb72d7fb2f7c742b17e2f76ce2
+      SOURCE_SHA: dc78996a3913b96c73923bfa1ff47cbb83a81ce3
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 858004e1e70eeffb72d7fb2f7c742b17e2f76ce2
+          ref: dc78996a3913b96c73923bfa1ff47cbb83a81ce3
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -93,7 +93,7 @@ jobs:
           "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "V7 source integrity failed; encrypted details retained."; exit 1; }
           echo "V7 source integrity passed. No visual acceptance implied."
-      - name: Capture V7 current-list countdown
+      - name: Capture V7 selected calendar dates and times
         shell: bash
         run: |
           set -euo pipefail
@@ -104,7 +104,7 @@ jobs:
             export NEZ_UI_LANGUAGE=ru
             export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/candidates/$theme"
             mkdir -p "$NEZ_V7_CAPTURE_DIR"
-            for pages in 15; do
+            for pages in 27,28 31,33,34 36,37; do
               export NEZ_V7_PAGES="$pages"
               rm -rf app/build/test-results/testDebugUnitTest
               set +e
@@ -133,7 +133,7 @@ jobs:
           unset NEZ_V7_PAGES NEZ_V7_CAPTURE_DIR NEZ_UI_THEME
           rm -rf app/build/test-results/testDebugUnitTest
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest --tests '*FinalUiRuntimeBridgeTest' --tests '*FinalUiLanguageTest' >"$RUNNER_TEMP/v7-reports/targeted-regression.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 :app:testDebugUnitTest --tests '*FinalScheduleTypographyUiTest' --tests '*FinalCalendarCorelScreenContractTest' --tests '*FinalCalendarCorelSpecTest' --tests '*FinalCalendarMonthLayoutTest' --tests '*FinalEditorScheduleTextTest' >"$RUNNER_TEMP/v7-reports/targeted-regression.log" 2>&1
           rc=$?
           set -e
           if [ -d app/build/test-results/testDebugUnitTest ]; then cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/targeted-regression-results"; fi
@@ -194,7 +194,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-countdown-review-20261221
+          name: v7-encrypted-calendar-highlight-review-20261221
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
