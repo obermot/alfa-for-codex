@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SOURCE_SHA: bc8ba7680308b2eaf7d64845ea1e2e846d307df3
+      SOURCE_SHA: a8a41131df55b19c062b828830a6a91ba049fc6d
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: bc8ba7680308b2eaf7d64845ea1e2e846d307df3
+          ref: a8a41131df55b19c062b828830a6a91ba049fc6d
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
