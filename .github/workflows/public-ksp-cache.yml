@@ -34,7 +34,22 @@ jobs:
           unzip -q "$f" -d "$RUNNER_TEMP/gradle-dist"
           echo "$RUNNER_TEMP/gradle-dist/gradle-8.13/bin" >> "$GITHUB_PATH"
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - name: Restore existing experimental KSP seed
+        id: seed
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/public-ro
+            ${{ runner.temp }}/seed-manifest.sha256
+          key: public-ksp-experimental-v1-${{ runner.os }}-${{ hashFiles('research/gradle-cache/ksp/*.gradle') }}
+      - name: Require restored seed without online fallback
+        env:
+          CACHE_HIT: ${{ steps.seed.outputs.cache-hit }}
+        run: |
+          test "$CACHE_HIT" = true || { echo "CACHE_MISS: restore-only trial blocked"; exit 1; }
+          echo "KSP_SEED_RESTORED"
       - name: Resolve public KSP dependency graph
+        if: false
         run: |
           set -euo pipefail
           export GRADLE_USER_HOME="$RUNNER_TEMP/public-seed-home"
@@ -64,10 +79,3 @@ jobs:
           cd "$RUNNER_TEMP/public-ro"
           sha256sum --quiet -c "$RUNNER_TEMP/seed-manifest.sha256"
           echo "OFFLINE_PUBLIC_KSP_RESOLUTION_OK"
-      - name: Publish experimental public-only cache
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ${{ runner.temp }}/public-ro
-            ${{ runner.temp }}/seed-manifest.sha256
-          key: public-ksp-experimental-v1-${{ runner.os }}-${{ hashFiles('research/gradle-cache/ksp/*.gradle') }}

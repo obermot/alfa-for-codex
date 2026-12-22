@@ -1,0 +1,2 @@
+# Restore-only trial
+Seed run 51157992364: Gradle distribution restored, five resolved dependency files, 22 seed files, online 10 s, offline 5 s, saved cache. This commit tests restoration on a new runner, requires exact cache hit, disables online seed creation and saving. Offline resolution remains mandatory. Manifest checks internal consistency, not independent authenticity. No private checkout. Production integration NOT_RUN; cache is branch scoped. Original seed-producing workflow remains at a8a09d41c48ae102dbac78be6e8738c394f5816a.
