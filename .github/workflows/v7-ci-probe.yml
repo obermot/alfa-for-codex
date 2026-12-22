@@ -1,27 +1,27 @@
-name: V7 0.1.30 gated test APK batch
+name: 031 scoped protected verification
 on:
   push:
     branches:
-      - assistant/v7-ci-probe-20261221
+      - assistant/feedback-031-verification-20261222
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
 concurrency:
-  group: v7-isolated-verification
+  group: feedback-031-isolated-verification
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     env:
-      SOURCE_SHA: f7c580ff3ae0d6a6b97b40264639ec9ba2762e96
+      SOURCE_SHA: 85a0a39b6b0880402fa74190ec600879f1f75f4e
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: f7c580ff3ae0d6a6b97b40264639ec9ba2762e96
+          ref: 85a0a39b6b0880402fa74190ec600879f1f75f4e
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -105,167 +105,41 @@ jobs:
           }
           GRADLE
           echo "Pinned KSP implementation POM available; plugin version unchanged."
-      - name: Targeted repeat summary regression and visual metrics
+      - name: Run scoped Android regression without packaging
         id: regression
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          export NEZ_V7_PAGES=56,58
-          export NEZ_UI_LANGUAGE=ru
-          for theme in light dark; do
-            export NEZ_UI_THEME="$theme"
-            export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/captures-$theme"
-            mkdir -p "$NEZ_V7_CAPTURE_DIR"
-            filters=(--tests com.nezabudka.testharness.FinalPdf87GoldenTest.referenceCandidates)
-            if [ "$theme" = light ]; then
-              filters+=(--tests com.nezabudka.testharness.FinalExpandedExceptSummaryTest --tests com.nezabudka.testharness.FinalScheduleTypographyUiTest)
-            fi
-            set +e
-            gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --rerun -PpdfVisualMode=record "${filters[@]}" >"$RUNNER_TEMP/v7-reports/targeted-$theme.log" 2>&1
-            rc=$?
-            set -e
-            printf '%s\n' "$rc" >"$RUNNER_TEMP/v7-reports/exit-$theme.txt"
-            if [ -d app/build/test-results/testDebugUnitTest ]; then
-              cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/tests-$theme"
-            fi
-            test "$rc" -eq 0 || { echo "Targeted regression blocked; encrypted evidence retained."; exit 1; }
-          done
-          "$RUNNER_TEMP/v7-py/bin/python" - <<'PY'
-          import os,pathlib,json,xml.etree.ElementTree as E
-          import numpy as np
-          from PIL import Image
-          base=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          expected={"light":{"FinalExpandedExceptSummaryTest":4,"FinalScheduleTypographyUiTest":5,"FinalPdf87GoldenTest":1},"dark":{"FinalPdf87GoldenTest":1}}
-          results={}
-          for theme,want in expected.items():
-              rows={}
-              for p in (base/("tests-"+theme)).glob("TEST-*.xml"):
-                  root=E.parse(p).getroot()
-                  rows[root.get("name","").split(".")[-1]]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
-              results[theme]=rows
-              assert set(rows)==set(want), (theme,rows)
-              for name,n in want.items(): assert rows[name]=={"tests":n,"failures":0,"errors":0,"skipped":0}, (theme,name,rows[name])
-          (base/"targeted-summary.json").write_text(json.dumps(results,indent=2))
-          def verify_visible(r,expected):
-              # Native Compose can report an inconsistent paragraphWidth; independently
-              # require every visible character, real line extents and no ellipsis/clipping.
-              assert r["text"]==expected and len(r["lines"])==1
-              line=r["lines"][0]
-              assert line["text"]==expected and not r["ellipsized"] and not r["overflowHeight"]
-              left,top,width,height=r["bounds"]
-              assert abs(line["x"]-left*1.5)<=2.0
-              assert 0<line["right"]-line["x"]<=width*1.5+1.5
-              assert line["right"]<=850 and top*1.5<=line["baseline"]<=(top+height)*1.5+1.5
-              if r["hasVisualOverflow"]:
-                  assert r["overflowWidth"] and r["paragraphWidth"]>width
-              return line
-          def basket_bbox(rgb,y1,y2):
-              crop=rgb[y1:y2,50:120].astype(int)
-              ys,xs=np.where((crop[:,:,0]-crop[:,:,1]>70)&(crop[:,:,0]-crop[:,:,2]>75))
-              assert len(xs)>0
-              return [int(xs.min()+50),int(ys.min()+y1),int(xs.max()+50),int(ys.max()+y1)]
-          visual={}
-          for theme in ("light","dark"):
-              for page,header,times in [(56,"Ежедневно, кроме вт, сб",["20:00"]),(58,"Ежедневно, кроме вт, ср, сб",["15:00","19:00","22:00"])]:
-                  stem=base/("captures-"+theme)/f"page-{page:02d}-reference"
-                  with Image.open(stem.with_suffix(".png")) as image:
-                      assert image.size==(720,1560)
-                      pixels=np.array(image.convert("RGB"))
-                  metrics=json.loads(stem.with_name(stem.name+"-text.json").read_text())
-                  title=[r for r in metrics if r["text"]==header and any(900<x["baseline"]<1030 for x in r["lines"])]
-                  assert len(title)==1
-                  line=verify_visible(title[0],header)
-                  assert abs(line["baseline"]-970.5)<=2
-                  rows=[]
-                  raw=[]
-                  for t in times:
-                      found=[r for r in metrics if r["text"]==t and any(line["baseline"]<x["baseline"]<=1100 for x in r["lines"])]
-                      assert len(found)==1
-                      rows.append(verify_visible(found[0],t))
-                      raw.append({k:found[0][k] for k in ("text","bounds","paragraphWidth","overflowWidth","overflowHeight","hasVisualOverflow","ellipsized")})
-                  assert abs(rows[0]["x"]-line["x"])<=2
-                  assert all(abs(x["baseline"]-line["baseline"]-70)<=2 for x in rows)
-                  assert all(a["right"]<b["x"] for a,b in zip(rows,rows[1:]))
-                  # Actual icon ink, independently checked against measured master rasters
-                  # p56/58 both themes: x=73, first y=621..645, second p58 y=667..691.
-                  prefix=basket_bbox(pixels,610,653)
-                  assert abs(prefix[0]-73)<=1 and abs(prefix[1]-621)<=1, (theme,page,prefix)
-                  second=None
-                  if page==58:
-                      second=basket_bbox(pixels,653,703)
-                      assert abs(second[0]-prefix[0])<=1 and abs(second[1]-667)<=1, (theme,page,second)
-                  visual[f"{theme}-{page}"]={"header":line,"times":rows,"raw_time_layout_flags":raw,"prefix_basket":prefix,"first_time_basket":second}
-          (base/"repeat-visual-metrics.json").write_text(json.dumps(visual,ensure_ascii=False,indent=2))
-          print("Targeted tests 11/11; four scoped V7 summary captures verified by text extents and actual basket ink. RECORD only; not full visual acceptance.")
+          classes=(FinalDeferredElapsedRuntimeTest FinalOwner030UiTest FinalOwner031PolicyTest FinalMissedRetentionPolicyTest FinalOneShotDisplayTest FinalMixedRuntimeTest FinalReminderServiceScheduleSafetyTest FinalAlarmRecoveryStateMachineTest)
+          filters=()
+          for cls in "${classes[@]}"; do filters+=(--tests "com.nezabudka.testharness.$cls"); done
+          set +e
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest "${filters[@]}" >"$RUNNER_TEMP/v7-reports/targeted.log" 2>&1
+          rc=$?
+          set -e
+          printf '%s\n' "$rc" >"$RUNNER_TEMP/v7-reports/targeted-exit.txt"
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/test-results"
+          fi
+          if [ -d app/build/reports/owner030/captures ]; then
+            cp -r app/build/reports/owner030/captures "$RUNNER_TEMP/v7-reports/owner030-captures"
+          fi
+          python3 - <<'PY' >"$RUNNER_TEMP/v7-reports/summary.log" 2>&1
+          import os,pathlib,json,xml.etree.ElementTree as ET
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
+          rows={}
+          for file in (p/"test-results").glob("TEST-*.xml"):
+              root=ET.parse(file).getroot()
+              rows[root.get("name","").split(".")[-1]]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
+          (p/"targeted-summary.json").write_text(json.dumps(rows,indent=2))
+          expected={"FinalDeferredElapsedRuntimeTest","FinalOwner030UiTest","FinalOwner031PolicyTest","FinalMissedRetentionPolicyTest","FinalOneShotDisplayTest","FinalMixedRuntimeTest","FinalReminderServiceScheduleSafetyTest","FinalAlarmRecoveryStateMachineTest"}
+          assert set(rows)==expected, "Missing requested test classes"
+          assert all(r["tests"]>0 and r["failures"]==r["errors"]==r["skipped"]==0 for r in rows.values())
           PY
-      - name: Lint affected app module
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "App lint blocked; encrypted evidence retained."; exit 1; }
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after-tests.txt"
-          cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after-tests.txt"
+          test "$rc" -eq 0 || { echo "Targeted tests blocked; encrypted evidence retained."; exit 1; }
           git diff --quiet HEAD -- .
-          echo "Affected app lint and frozen source passed."
-      - name: Revalidate exact license composition before packaging
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Actual runtime inventory blocked."; exit 1; }
-          python3 ci/v7_test_apk_030_preflight.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact version/summary license delta blocked; no APK."; exit 1; }
-          python3 ci/assistant_release_gate.py "$RUNNER_TEMP/v7-reports/runtime.json" --build-id "0.1.30-prepackage" --report "$RUNNER_TEMP/v7-reports/license-prepackage.md" >"$RUNNER_TEMP/v7-reports/license-prepackage.log" 2>&1 || { echo "Unchanged NZ-LIC-001 blocked; no APK."; exit 1; }
-          echo "Actual 0.1.30 prepackage license gate passed."
-      - name: Assemble owner-authorized test APK only after all checks
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:assembleDebug >"$RUNNER_TEMP/v7-reports/assemble.log" 2>&1 || { echo "APK assembly blocked; encrypted evidence retained."; exit 1; }
-          echo "Assembly completed; independent package verification follows."
-      - name: Verify package signature version CRC alignment and actual licenses
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          apk=app/build/outputs/apk/debug/app-debug.apk
-          test -s "$apk"
-          bt="$ANDROID_HOME/build-tools/36.0.0"
-          "$bt/apksigner" verify --verbose --print-certs "$apk" >"$RUNNER_TEMP/v7-reports/apksigner.txt" 2>&1
-          "$bt/zipalign" -c -P 16 -v 4 "$apk" >"$RUNNER_TEMP/v7-reports/zipalign.txt" 2>&1
-          "$bt/aapt" dump badging "$apk" >"$RUNNER_TEMP/v7-reports/badging.txt" 2>&1
-          python3 ci/assistant_release_gate.py build/assistant-gate/runtime.json --apk "$apk" --build-id "0.1.30-postpackage" --report "$RUNNER_TEMP/v7-reports/license-postpackage.md" >"$RUNNER_TEMP/v7-reports/license-postpackage.log" 2>&1
-          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json' ':!LICENSE_GATE_RESULT.md'
-          python3 - <<'PY'
-          import hashlib,json,os,pathlib,re,zipfile
-          base=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          apk=pathlib.Path("app/build/outputs/apk/debug/app-debug.apk")
-          cert="b70ad07d42f80f9b6658b6a0f2148c9159211c1feb3600e85df9a47e934756a1"
-          output=(base/"apksigner.txt").read_text()
-          actual=re.findall(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})",output)
-          assert [x.lower() for x in actual]==[cert]
-          assert "package: name='com.nezabudka.preview' versionCode='130' versionName='0.1.30'" in (base/"badging.txt").read_text()
-          with zipfile.ZipFile(apk) as z:
-              names=z.namelist()
-              assert len(names)==len(set(names)) and z.testzip() is None
-              assert not any(n.lower().endswith((".keystore",".pem",".pdf",".har")) for n in names)
-              assert "AndroidManifest.xml" in names and any(n.startswith("classes") and n.endswith(".dex") for n in names)
-          assert apk.stat().st_size<=150000000
-          lock=base/"license-candidate/THIRD_PARTY_LOCK.candidate.json"
-          assert lock.read_bytes()==pathlib.Path("THIRD_PARTY_LOCK.json").read_bytes()
-          assert len(json.loads((base/"license-candidate/notice-inventory.json").read_text()))==85
-          proof={"versionName":"0.1.30","versionCode":130,"applicationId":"com.nezabudka.preview","source_checkout":os.environ["SOURCE_SHA"],
-                 "production_source":"be4420a9c9bd4208cf1c4f57d237e62c6a77a635","sha256":hashlib.file_digest(apk.open("rb"),"sha256").hexdigest(),
-                 "bytes":apk.stat().st_size,"certificate_sha256":cert,"zip_crc_valid":True,"zipalign_16kb_valid":True,
-                 "license_prepackage":"PASS","license_postpackage":"PASS","full_visual_owner_acceptance":False,"physical_device_tested":False,"test_apk":True}
-          (base/"build.json").write_text(json.dumps(proof,indent=2)+"\n")
-          PY
-          cp "$apk" "$RUNNER_TEMP/v7-reports/Nezabudka-0.1.30.apk"
-          echo "Verified test APK retained only in encrypted report. Full owner/device acceptance remains separate."
+          echo "Scoped regression completed."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -309,7 +183,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-test-apk-030
+          name: feedback031-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
