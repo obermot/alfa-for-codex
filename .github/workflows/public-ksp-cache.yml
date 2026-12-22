@@ -41,7 +41,7 @@ jobs:
           path: |
             ${{ runner.temp }}/public-ro
             ${{ runner.temp }}/seed-manifest.sha256
-          key: public-ksp-experimental-v1-${{ runner.os }}-${{ hashFiles('research/gradle-cache/ksp/*.gradle') }}
+          key: public-ksp-experimental-v1-Linux-07fc72af839a70638917eab69a5018bee8ac4777358561fa1ffa01dfbe0776e6
       - name: Require restored seed without online fallback
         env:
           CACHE_HIT: ${{ steps.seed.outputs.cache-hit }}
