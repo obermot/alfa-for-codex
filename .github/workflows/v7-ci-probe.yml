@@ -1,4 +1,4 @@
-name: V7 isolated compatibility verification
+name: V7 isolated calendar header verification
 on:
   push:
     branches:
@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 100
     env:
-      SOURCE_SHA: 39ee31c9f86808c0e126ae68b093200e60c660b0
+      SOURCE_SHA: a1faf60b2178a1f83c506dd8f59601a293c327ec
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 39ee31c9f86808c0e126ae68b093200e60c660b0
+          ref: a1faf60b2178a1f83c506dd8f59601a293c327ec
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -54,7 +54,7 @@ jobs:
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
           echo "Toolchain preparation completed."
-      - name: Verify sources and prepare bounded profile probes
+      - name: Check source integrity and instruction files
         shell: bash
         run: |
           set -euo pipefail
@@ -63,56 +63,63 @@ jobs:
           "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "Source integrity failed."; exit 1; }
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint.txt"
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_compatibility_probe.py prepare --out "$RUNNER_TEMP/v7-reports" >"$RUNNER_TEMP/v7-reports/prepare.log" 2>&1 || { echo "Probe preparation failed; encrypted details retained."; exit 1; }
-          echo "Source integrity and bounded probe preparation passed."
-      - name: Run only additional synthetic viewport compatibility probes
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,json,os
+          files={}
+          for name in ("final_instruction.txt","final_instruction_uk.txt","final_instruction_en.txt"):
+              a=Path("app/src/main/assets",name).read_bytes()
+              b=Path("Исходники/Инструкция",name).read_bytes()
+              assert a==b, "Instruction asset differs"
+              files[name]=hashlib.sha256(a).hexdigest()
+          Path(os.environ["RUNNER_TEMP"],"v7-reports","instructions.json").write_text(json.dumps(files,indent=2))
+          print("Instruction assets matching source: 3/3")
+          PY
+      - name: Targeted calendar header and instruction UI regression
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          export NEZ_UI_THEME=light NEZ_UI_LANGUAGE=ru
-          export NEZ_V7_PAGES=2,7,10,19,23,25,39,63,68,75,78,81
-          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/captures"
-          mkdir -p "$NEZ_V7_CAPTURE_DIR"
+          export NEZ_CALENDAR_HEADER_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/calendar-header"
+          mkdir -p "$NEZ_CALENDAR_HEADER_CAPTURE_DIR"
           ok=0
           for attempt in 1 2; do
             extra=()
             if [ "$attempt" -gt 1 ]; then extra+=(--refresh-dependencies); fi
-            if gradle --no-daemon --console=plain --max-workers=2 "${extra[@]}" :app:testDebugUnitTest -PpdfVisualMode=record --tests 'com.nezabudka.testharness.FinalCompatibility*Probe.captureSelected' --tests 'com.nezabudka.testharness.FinalCompatibilityWideProbe.actualCompactOverlayCandidates' >"$RUNNER_TEMP/v7-reports/compatibility.log" 2>&1; then
+            if gradle --no-daemon --console=plain --max-workers=2 "${extra[@]}" :app:testDebugUnitTest --tests '*FinalCalendarHeaderV7UiTest' --tests '*FinalCalendarCorelScreenContractTest' --tests '*FinalCalendarNavigationPolicyTest' --tests '*FinalInstructionV7UiTest' >"$RUNNER_TEMP/v7-reports/calendar-regression.log" 2>&1; then
               ok=1
               break
             fi
-            cp "$RUNNER_TEMP/v7-reports/compatibility.log" "$RUNNER_TEMP/v7-reports/compatibility-attempt-$attempt.log"
-            if grep -q "com.google.devtools.ksp.gradle.plugin:2.2.20-2.0.3" "$RUNNER_TEMP/v7-reports/compatibility.log" && grep -q "could not resolve plugin artifact" "$RUNNER_TEMP/v7-reports/compatibility.log" && [ "$attempt" -eq 1 ]; then
+            cp "$RUNNER_TEMP/v7-reports/calendar-regression.log" "$RUNNER_TEMP/v7-reports/calendar-attempt-$attempt.log"
+            if grep -q "com.google.devtools.ksp.gradle.plugin:2.2.20-2.0.3" "$RUNNER_TEMP/v7-reports/calendar-regression.log" && grep -q "could not resolve plugin artifact" "$RUNNER_TEMP/v7-reports/calendar-regression.log" && [ "$attempt" -eq 1 ]; then
               echo "Pinned dependency resolution failed; one bounded refresh."
             else
               break
             fi
           done
-          mkdir -p "$RUNNER_TEMP/v7-reports/compatibility-xml"
+          mkdir -p "$RUNNER_TEMP/v7-reports/calendar-xml"
           if [ -d app/build/test-results/testDebugUnitTest ]; then
-            find app/build/test-results/testDebugUnitTest -maxdepth 1 -name 'TEST-*.xml' -exec cp {} "$RUNNER_TEMP/v7-reports/compatibility-xml/" \;
+            find app/build/test-results/testDebugUnitTest -maxdepth 1 -name 'TEST-*.xml' -exec cp {} "$RUNNER_TEMP/v7-reports/calendar-xml/" \;
           fi
-          set +e
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_compatibility_probe.py report --out "$RUNNER_TEMP/v7-reports" --captures "$NEZ_V7_CAPTURE_DIR" >"$RUNNER_TEMP/v7-reports/compatibility-report.log" 2>&1
-          report_status=$?
-          set -e
           python3 - <<'PY'
-          import json, os, pathlib
-          p=pathlib.Path(os.environ["RUNNER_TEMP"]+"/v7-reports/compatibility-result.json")
-          if not p.is_file():
-              print("Compatibility report incomplete; encrypted details retained.")
-          else:
-              j=json.loads(p.read_text())
-              print("Compatibility test counts:",j["test_counts"])
-              print("New fixture images:",len(j["cases"]),"/ 36; native compact:",len(j["native"]),"/ 6; dimension/missing issues:",len(j["issues"]))
+          import xml.etree.ElementTree as E
+          import os,pathlib
+          base=pathlib.Path(os.environ["RUNNER_TEMP"]+"/v7-reports")
+          roots=[E.parse(p).getroot() for p in (base/"calendar-xml").glob("TEST-*.xml")]
+          totals={k:sum(int(r.get(k,0)) for r in roots) for k in ("tests","failures","errors","skipped")}
+          print("Targeted test totals:",totals)
+          expected={"FinalCalendarHeaderV7UiTest","FinalCalendarCorelScreenContractTest","FinalCalendarNavigationPolicyTest","FinalInstructionV7UiTest"}
+          names={r.get("name","").split(".")[-1] for r in roots}
+          assert expected==names
+          assert totals["tests"]>0 and not any(totals[k] for k in ("failures","errors","skipped"))
+          assert {p.name for p in (base/"calendar-header").glob("*.png")}=={"dark.png","light.png"}
+          print("Calendar header evidence: 2/2; all required classes present.")
           PY
           test "$ok" -eq 1
-          test "$report_status" -eq 0
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
           cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
           test -z "$(find app/build -type f -name '*.apk' -print -quit)"
-          echo "Additional simulated profile capture completed; no APK, no OEM acceptance."
+          echo "Targeted header and instruction regression passed; no APK."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -156,7 +163,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-compatibility-39ee31c
+          name: v7-encrypted-calendar-a1faf60
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
