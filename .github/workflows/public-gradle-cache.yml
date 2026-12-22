@@ -1,0 +1,51 @@
+name: Public Gradle distribution cache pilot
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/gradle-cache-public-pilot]
+    paths: ['.github/workflows/public-gradle-cache.yml']
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GRADLE_SHA256: 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78
+    steps:
+      - name: Restore public distribution only
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/public-gradle/gradle-8.13-bin.zip
+          key: public-gradle-8.13-bin-20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78
+      - name: Obtain and verify distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          d="$RUNNER_TEMP/public-gradle"
+          mkdir -p "$d"
+          f="$d/gradle-8.13-bin.zip"
+          verify() { printf '%s  %s\n' "$GRADLE_SHA256" "$f" | sha256sum --check; }
+          if [ -f "$f" ]; then
+            verify
+            echo "Source: restored cache"
+          else
+            curl --fail --silent --show-error --location --retry 3 --retry-delay 10 --max-time 180 -o "$f.tmp" https://services.gradle.org/distributions/gradle-8.13-bin.zip
+            mv "$f.tmp" "$f"
+            verify
+            echo "Source: official download"
+          fi
+          echo "Acquire and verify seconds: $((SECONDS-start))"
+          unzip -q "$f" -d "$RUNNER_TEMP/public-gradle-extracted"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export GRADLE_USER_HOME="$RUNNER_TEMP/public-gradle-home"
+          "$RUNNER_TEMP/public-gradle-extracted/gradle-8.13/bin/gradle" --version
+      - name: Save verified public distribution
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/public-gradle/gradle-8.13-bin.zip
+          key: public-gradle-8.13-bin-20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78
