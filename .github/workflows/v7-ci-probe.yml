@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      SOURCE_SHA: e666444f7e84b95471ecb3d02058a169e083d7fc
+      SOURCE_SHA: f7c580ff3ae0d6a6b97b40264639ec9ba2762e96
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: e666444f7e84b95471ecb3d02058a169e083d7fc
+          ref: f7c580ff3ae0d6a6b97b40264639ec9ba2762e96
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -131,8 +131,10 @@ jobs:
             fi
             test "$rc" -eq 0 || { echo "Targeted regression blocked; encrypted evidence retained."; exit 1; }
           done
-          python3 - <<'PY'
+          "$RUNNER_TEMP/v7-py/bin/python" - <<'PY'
           import os,pathlib,json,xml.etree.ElementTree as E
+          import numpy as np
+          from PIL import Image
           base=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
           expected={"light":{"FinalExpandedExceptSummaryTest":4,"FinalScheduleTypographyUiTest":5,"FinalPdf87GoldenTest":1},"dark":{"FinalPdf87GoldenTest":1}}
           results={}
@@ -142,28 +144,60 @@ jobs:
                   root=E.parse(p).getroot()
                   rows[root.get("name","").split(".")[-1]]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
               results[theme]=rows
-              assert set(rows)==set(want)
-              for name,n in want.items(): assert rows[name]=={"tests":n,"failures":0,"errors":0,"skipped":0}
+              assert set(rows)==set(want), (theme,rows)
+              for name,n in want.items(): assert rows[name]=={"tests":n,"failures":0,"errors":0,"skipped":0}, (theme,name,rows[name])
           (base/"targeted-summary.json").write_text(json.dumps(results,indent=2))
+          def verify_visible(r,expected):
+              # Native Compose can report an inconsistent paragraphWidth; independently
+              # require every visible character, real line extents and no ellipsis/clipping.
+              assert r["text"]==expected and len(r["lines"])==1
+              line=r["lines"][0]
+              assert line["text"]==expected and not r["ellipsized"] and not r["overflowHeight"]
+              left,top,width,height=r["bounds"]
+              assert abs(line["x"]-left*1.5)<=2.0
+              assert 0<line["right"]-line["x"]<=width*1.5+1.5
+              assert line["right"]<=850 and top*1.5<=line["baseline"]<=(top+height)*1.5+1.5
+              if r["hasVisualOverflow"]:
+                  assert r["overflowWidth"] and r["paragraphWidth"]>width
+              return line
+          def basket_bbox(rgb,y1,y2):
+              crop=rgb[y1:y2,50:120].astype(int)
+              ys,xs=np.where((crop[:,:,0]-crop[:,:,1]>70)&(crop[:,:,0]-crop[:,:,2]>75))
+              assert len(xs)>0
+              return [int(xs.min()+50),int(ys.min()+y1),int(xs.max()+50),int(ys.max()+y1)]
           visual={}
           for theme in ("light","dark"):
               for page,header,times in [(56,"Ежедневно, кроме вт, сб",["20:00"]),(58,"Ежедневно, кроме вт, ср, сб",["15:00","19:00","22:00"])]:
                   stem=base/("captures-"+theme)/f"page-{page:02d}-reference"
-                  assert stem.with_suffix(".png").is_file()
+                  with Image.open(stem.with_suffix(".png")) as image:
+                      assert image.size==(720,1560)
+                      pixels=np.array(image.convert("RGB"))
                   metrics=json.loads(stem.with_name(stem.name+"-text.json").read_text())
                   title=[r for r in metrics if r["text"]==header and any(900<x["baseline"]<1030 for x in r["lines"])]
-                  assert len(title)==1 and len(title[0]["lines"])==1 and not title[0]["hasVisualOverflow"]
-                  line=title[0]["lines"][0]
+                  assert len(title)==1
+                  line=verify_visible(title[0],header)
+                  assert abs(line["baseline"]-970.5)<=2
                   rows=[]
+                  raw=[]
                   for t in times:
                       found=[r for r in metrics if r["text"]==t and any(line["baseline"]<x["baseline"]<=1100 for x in r["lines"])]
-                      assert len(found)==1 and not found[0]["hasVisualOverflow"]
-                      rows.append(found[0]["lines"][0])
-                  assert max(x["baseline"] for x in rows)-min(x["baseline"] for x in rows)<=2
-                  assert all(x["right"]<=940 for x in rows)
-                  visual[f"{theme}-{page}"]={"header":line,"times":rows}
+                      assert len(found)==1
+                      rows.append(verify_visible(found[0],t))
+                      raw.append({k:found[0][k] for k in ("text","bounds","paragraphWidth","overflowWidth","overflowHeight","hasVisualOverflow","ellipsized")})
+                  assert abs(rows[0]["x"]-line["x"])<=2
+                  assert all(abs(x["baseline"]-line["baseline"]-70)<=2 for x in rows)
+                  assert all(a["right"]<b["x"] for a,b in zip(rows,rows[1:]))
+                  # Actual icon ink, independently checked against measured master rasters
+                  # p56/58 both themes: x=73, first y=621..645, second p58 y=667..691.
+                  prefix=basket_bbox(pixels,610,653)
+                  assert abs(prefix[0]-73)<=1 and abs(prefix[1]-621)<=1, (theme,page,prefix)
+                  second=None
+                  if page==58:
+                      second=basket_bbox(pixels,653,703)
+                      assert abs(second[0]-prefix[0])<=1 and abs(second[1]-667)<=1, (theme,page,second)
+                  visual[f"{theme}-{page}"]={"header":line,"times":rows,"raw_time_layout_flags":raw,"prefix_basket":prefix,"first_time_basket":second}
           (base/"repeat-visual-metrics.json").write_text(json.dumps(visual,ensure_ascii=False,indent=2))
-          print("Targeted tests 11/11; four two-line summary captures verified by actual text metrics. RECORD only; not full visual acceptance.")
+          print("Targeted tests 11/11; four scoped V7 summary captures verified by text extents and actual basket ink. RECORD only; not full visual acceptance.")
           PY
       - name: Lint affected app module
         shell: bash
@@ -225,7 +259,7 @@ jobs:
           assert lock.read_bytes()==pathlib.Path("THIRD_PARTY_LOCK.json").read_bytes()
           assert len(json.loads((base/"license-candidate/notice-inventory.json").read_text()))==85
           proof={"versionName":"0.1.30","versionCode":130,"applicationId":"com.nezabudka.preview","source_checkout":os.environ["SOURCE_SHA"],
-                 "production_source":"21d6e9ba2d378054f1a3cb66ac8801e87ed9dc79","sha256":hashlib.file_digest(apk.open("rb"),"sha256").hexdigest(),
+                 "production_source":"be4420a9c9bd4208cf1c4f57d237e62c6a77a635","sha256":hashlib.file_digest(apk.open("rb"),"sha256").hexdigest(),
                  "bytes":apk.stat().st_size,"certificate_sha256":cert,"zip_crc_valid":True,"zipalign_16kb_valid":True,
                  "license_prepackage":"PASS","license_postpackage":"PASS","full_visual_owner_acceptance":False,"physical_device_tested":False,"test_apk":True}
           (base/"build.json").write_text(json.dumps(proof,indent=2)+"\n")
