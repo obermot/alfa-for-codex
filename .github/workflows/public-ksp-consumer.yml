@@ -22,6 +22,7 @@ jobs:
           run-id: '51162031439'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/seed
+          merge-multiple: true
       - name: Verify independently recorded package hashes and unpack
         run: |
           set -euo pipefail
