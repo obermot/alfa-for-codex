@@ -1,4 +1,4 @@
-name: V7 isolated consolidated pre-APK regression
+name: V7 isolated full regression and exact license verification
 on:
   push:
     branches:
@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 100
     env:
-      SOURCE_SHA: 0a53b8cb9694c73d1a19b656fd1f06eaa0a83852
+      SOURCE_SHA: cd5097115ae24af5147b2d02542b1e1b400bf1b1
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 0a53b8cb9694c73d1a19b656fd1f06eaa0a83852
+          ref: cd5097115ae24af5147b2d02542b1e1b400bf1b1
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -86,6 +86,7 @@ jobs:
           ) >"$RUNNER_TEMP/v7-reports/derived-reference-check.log" 2>&1 || { echo "Derived reference check failed; encrypted report retained."; exit 1; }
           echo "Derived diagnostic reference and trigger dictionary verified."
       - name: Resolve the unchanged pinned KSP implementation
+        id: ksp
         shell: bash
         run: |
           set -euo pipefail
@@ -104,41 +105,71 @@ jobs:
           }
           GRADLE
           echo "Pinned KSP implementation POM available; plugin version unchanged."
-      - name: Consolidated changed settings diagnostics and voice regression
+      - name: Resolve actual runtime binaries and verify exact license delta without packaging
+        id: license
         shell: bash
         run: |
           set -euo pipefail
           umask 077
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory resolution blocked; encrypted log retained."; exit 1; }
+          python3 ci/v7_license_delta_refresh.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact composition license gate blocked; encrypted log retained."; exit 1; }
+          echo "Exact debug composition candidate passed existing NZ-LIC-001, no APK."
+      - name: Full original suites and technical capture recording
+        id: regression
+        if: always() && steps.ksp.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/current-ru-light-captures"
           export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
-          mkdir -p "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR" "$RUNNER_TEMP/v7-reports/pre-apk-xml"
-          ok=0
-          if gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest -PpdfVisualMode=record --tests '*FinalSettingsDisclosureMatrixTest' --tests '*FinalDiagnosticNormativeReferenceTest' --tests '*FinalDiagnosticCentreExportTest' --tests '*DiagnosticSafetyGuardTest' --tests '*DiagnosticSchema5CompatibilityTest' --tests '*FinalAdditionalVoiceModelsTest' --tests '*FinalVoiceDownloadConsentTest' --tests '*FinalVoiceModelPackageTest' --tests '*FinalLocalVoicePolicyTest' --tests '*FinalAlarmSignalSettingsTest' --tests '*FinalNetworkSpeechTest' --tests '*FinalVoiceOptionsUiTest' --tests '*FinalInstructionV7UiTest' >"$RUNNER_TEMP/v7-reports/pre-apk-regression.log" 2>&1; then
-            ok=1
-          fi
-          if [ -d app/build/test-results/testDebugUnitTest ]; then
-            find app/build/test-results/testDebugUnitTest -maxdepth 1 -name 'TEST-*.xml' -exec cp {} "$RUNNER_TEMP/v7-reports/pre-apk-xml/" \;
-          fi
+          export NEZ_UI_THEME=light
+          export NEZ_UI_LANGUAGE=ru
+          mkdir -p "$NEZ_V7_CAPTURE_DIR" "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
+          set +e
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
+          rc=$?
+          set -e
+          for module in app diagnostics reminderdata; do
+            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
+              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
+            fi
+          done
+          printf '%s\n' 'RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE' >"$RUNNER_TEMP/v7-reports/visual-mode.txt"
+          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc"
           python3 - <<'PY'
-          import xml.etree.ElementTree as E
-          import os,pathlib
-          base=pathlib.Path(os.environ["RUNNER_TEMP"]+"/v7-reports")
-          roots=[E.parse(p).getroot() for p in (base/"pre-apk-xml").glob("TEST-*.xml")]
-          totals={k:sum(int(r.get(k,0)) for r in roots) for k in ("tests","failures","errors","skipped")}
-          expected=set(["FinalSettingsDisclosureMatrixTest","FinalDiagnosticNormativeReferenceTest","FinalDiagnosticCentreExportTest","DiagnosticSafetyGuardTest","DiagnosticSchema5CompatibilityTest","FinalAdditionalVoiceModelsTest","FinalVoiceDownloadConsentTest","FinalVoiceModelPackageTest","FinalLocalVoicePolicyTest","FinalAlarmSignalSettingsTest","FinalNetworkSpeechTest","FinalVoiceOptionsUiTest","FinalInstructionV7UiTest"])
-          names={r.get("name","").split(".")[-1] for r in roots}
-          print("Consolidated targeted test totals:",totals)
-          print("Required test classes completed:",len(names & expected),"/",len(expected))
-          if not roots: raise SystemExit("No test XML: compilation or dependency resolution blocked; no product test result.")
-          assert expected==names
-          assert totals["tests"]>0 and not any(totals[k] for k in ("failures","errors","skipped"))
-          assert {p.name for p in (base/"settings-indicators").glob("*.png")}=={"language-dark.png","language-light.png","appearance-dark.png","appearance-light.png"}
-          print("Settings indicator captures: 4/4.")
+          import os, pathlib, json, xml.etree.ElementTree as E
+          base=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
+          golden=[p for p in (base/"full-app").glob("TEST-*.xml") if p.name.endswith(".FinalPdf87GoldenTest.xml")]
+          assert len(golden)==1
+          rows=E.parse(golden[0]).getroot()
+          assert int(rows.get("tests",0))==7 and not any(int(rows.get(k,0)) for k in ("failures","errors","skipped"))
+          captures=list((base/"current-ru-light-captures").glob("*.png"))
+          assert len(captures)==309, "Incomplete RU/light technical capture set"
+          assert len(list((base/"settings-indicators").glob("*.png")))==4
+          print("All seven capture methods ran in RECORD mode only; 309 RU/light candidates and four settings images. No visual acceptance.")
           PY
-          test "$ok" -eq 1
+      - name: Lint current sources without APK
+        id: lint
+        if: always() && steps.ksp.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint blocked; encrypted details retained."; exit 1; }
+          echo "Android lint passed in all three modules."
+      - name: Verify frozen source and no APK
+        if: always() && steps.ksp.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
           cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          test -z "$(find app/build -type f -name '*.apk' -print -quit)"
-          echo "Changed-area regression passed; no APK, no full visual or behavioral acceptance."
+          git diff --quiet HEAD -- .
+          test -z "$(find app/build diagnostics/build reminderdata/build -type f -name '*.apk' -print -quit)"
+          echo "Frozen checkout unchanged; no APK generated."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -182,7 +213,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-pre-apk-0a53b8c
+          name: v7-encrypted-full-regression-cd50971
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
