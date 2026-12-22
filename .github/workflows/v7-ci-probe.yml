@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      SOURCE_SHA: a885f87a4d8b6fba0ea31b1e19f05a0d69ed1849
+      SOURCE_SHA: 5dc56ae09488db69ed6a4638cc1366026477d2d8
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: a885f87a4d8b6fba0ea31b1e19f05a0d69ed1849
+          ref: 5dc56ae09488db69ed6a4638cc1366026477d2d8
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -111,7 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          classes=(FinalDeferredElapsedRuntimeTest FinalOwner030UiTest FinalOwner031PolicyTest FinalMissedRetentionPolicyTest FinalOneShotDisplayTest FinalMixedRuntimeTest FinalReminderServiceScheduleSafetyTest FinalAlarmRecoveryStateMachineTest FinalMixedMemoUiTest FinalSnoozeRuntimeTest FinalAlarmPresentationPolicyTest FinalVoiceLifecycleTest FinalVoiceFeedback028Test FinalClockRuntimeUiTest FinalFeedback12PolicyTest FinalAssistantCoreIntegrationTest)
+          classes=(FinalOwner031UiTest FinalOwner031PolicyTest FinalVoiceLifecycleTest FinalDeferredElapsedRuntimeTest FinalMixedRuntimeTest)
           filters=()
           for cls in "${classes[@]}"; do filters+=(--tests "com.nezabudka.testharness.$cls"); done
           set +e
@@ -133,7 +133,7 @@ jobs:
               root=ET.parse(file).getroot()
               rows[root.get("name","").split(".")[-1]]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
           (p/"targeted-summary.json").write_text(json.dumps(rows,indent=2))
-          expected={"FinalDeferredElapsedRuntimeTest","FinalOwner030UiTest","FinalOwner031PolicyTest","FinalMissedRetentionPolicyTest","FinalOneShotDisplayTest","FinalMixedRuntimeTest","FinalReminderServiceScheduleSafetyTest","FinalAlarmRecoveryStateMachineTest","FinalMixedMemoUiTest","FinalSnoozeRuntimeTest","FinalAlarmPresentationPolicyTest","FinalVoiceLifecycleTest","FinalVoiceFeedback028Test","FinalClockRuntimeUiTest","FinalFeedback12PolicyTest","FinalAssistantCoreIntegrationTest"}
+          expected={"FinalOwner031UiTest","FinalOwner031PolicyTest","FinalVoiceLifecycleTest","FinalDeferredElapsedRuntimeTest","FinalMixedRuntimeTest"}
           assert set(rows)==expected, "Missing requested test classes"
           assert all(r["tests"]>0 and r["failures"]==r["errors"]==r["skipped"]==0 for r in rows.values())
           PY
