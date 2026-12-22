@@ -1,4 +1,4 @@
-name: V7 isolated full regression and exact license verification
+name: V7 final two-change targeted verification
 on:
   push:
     branches:
@@ -13,15 +13,15 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 65
     env:
-      SOURCE_SHA: cd5097115ae24af5147b2d02542b1e1b400bf1b1
+      SOURCE_SHA: d8a64c969911c25ec425957954013c3104c0e111
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: cd5097115ae24af5147b2d02542b1e1b400bf1b1
+          ref: d8a64c969911c25ec425957954013c3104c0e111
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -112,52 +112,70 @@ jobs:
           set -euo pipefail
           umask 077
           gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory resolution blocked; encrypted log retained."; exit 1; }
-          python3 ci/v7_license_delta_refresh.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact composition license gate blocked; encrypted log retained."; exit 1; }
+          python3 ci/v7_license_delta_refresh.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" --plan docs/feedback-0.1.29/implementation/V7_LICENSE_DELTA_b4e3fcf.json >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact composition license gate blocked; encrypted log retained."; exit 1; }
           echo "Exact debug composition candidate passed existing NZ-LIC-001, no APK."
-      - name: Full original suites and technical capture recording
+      - name: Targeted counter and language palette tests plus p17 and p74
         id: regression
         if: always() && steps.ksp.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/current-ru-light-captures"
-          export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
-          export NEZ_UI_THEME=light
+          export NEZ_V7_PAGES=17,74
           export NEZ_UI_LANGUAGE=ru
-          mkdir -p "$NEZ_V7_CAPTURE_DIR" "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
-          set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          rc=$?
-          set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
+          export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
+          mkdir -p "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
+          total_rc=0
+          for theme in light dark; do
+            export NEZ_UI_THEME="$theme"
+            export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/captures-$theme"
+            mkdir -p "$NEZ_V7_CAPTURE_DIR"
+            filters=(--tests com.nezabudka.testharness.FinalPdf87GoldenTest.referenceCandidates)
+            if [ "$theme" = light ]; then
+              filters+=(--tests com.nezabudka.testharness.FinalMixedMemoUiTest --tests com.nezabudka.testharness.FinalSettingsDisclosureMatrixTest)
+            fi
+            set +e
+            gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --rerun -PpdfVisualMode=record "${filters[@]}" >"$RUNNER_TEMP/v7-reports/targeted-$theme.log" 2>&1
+            rc=$?
+            set -e
+            if [ "$rc" -ne 0 ]; then total_rc=1; fi
+            printf '%s\n' "$rc" >"$RUNNER_TEMP/v7-reports/exit-$theme.txt"
+            if [ -d app/build/test-results/testDebugUnitTest ]; then
+              cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/tests-$theme"
             fi
           done
-          printf '%s\n' 'RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE' >"$RUNNER_TEMP/v7-reports/visual-mode.txt"
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc"
           python3 - <<'PY'
           import os, pathlib, json, xml.etree.ElementTree as E
           base=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          golden=[p for p in (base/"full-app").glob("TEST-*.xml") if p.name.endswith(".FinalPdf87GoldenTest.xml")]
-          assert len(golden)==1
-          rows=E.parse(golden[0]).getroot()
-          assert int(rows.get("tests",0))==7 and not any(int(rows.get(k,0)) for k in ("failures","errors","skipped"))
-          captures=list((base/"current-ru-light-captures").glob("*.png"))
-          assert len(captures)==309, "Incomplete RU/light technical capture set"
+          expected={"light":{"FinalMixedMemoUiTest":8,"FinalSettingsDisclosureMatrixTest":5,"FinalPdf87GoldenTest":1},"dark":{"FinalPdf87GoldenTest":1}}
+          result={}
+          for theme, want in expected.items():
+              rows={}
+              for p in (base/("tests-"+theme)).glob("TEST-*.xml"):
+                  root=E.parse(p).getroot()
+                  name=root.get("name","").split(".")[-1]
+                  rows[name]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
+              result[theme]=rows
+          (base/"targeted-summary.json").write_text(json.dumps(result,indent=2))
+          for theme,want in expected.items():
+              rows=result[theme]
+              assert set(rows)==set(want), "Unexpected or incomplete target test classes"
+              for name,n in want.items():
+                  assert rows[name]=={"tests":n,"failures":0,"errors":0,"skipped":0}, "Target test failed or incomplete"
+              assert {p.name for p in (base/("captures-"+theme)).glob("*.png")}=={"page-17-reference.png","page-74-reference.png"}
           assert len(list((base/"settings-indicators").glob("*.png")))==4
-          print("All seven capture methods ran in RECORD mode only; 309 RU/light candidates and four settings images. No visual acceptance.")
+          print("Targeted tests: 15/15; 4 p17/p74 captures and 4 settings captures. RECORD only, not visual acceptance.")
           PY
-      - name: Lint current sources without APK
+          test "$total_rc" -eq 0
+      - name: Lint affected app module without APK
         id: lint
         if: always() && steps.ksp.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint blocked; encrypted details retained."; exit 1; }
-          echo "Android lint passed in all three modules."
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "App lint blocked; encrypted details retained."; exit 1; }
+          echo "Android lint passed in affected app module."
       - name: Verify frozen source and no APK
         if: always() && steps.ksp.outcome == 'success'
         shell: bash
@@ -213,7 +231,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-full-regression-cd50971
+          name: v7-encrypted-targeted-d8a64c9
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
