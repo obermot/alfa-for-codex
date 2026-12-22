@@ -1,4 +1,4 @@
-name: V7 isolated settings indicator verification
+name: V7 isolated consolidated pre-APK regression
 on:
   push:
     branches:
@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 100
     env:
-      SOURCE_SHA: 746e71642c4abc890c3eed8d074340e6cb44f3ab
+      SOURCE_SHA: 0a53b8cb9694c73d1a19b656fd1f06eaa0a83852
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 746e71642c4abc890c3eed8d074340e6cb44f3ab
+          ref: 0a53b8cb9694c73d1a19b656fd1f06eaa0a83852
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -75,51 +75,70 @@ jobs:
           Path(os.environ["RUNNER_TEMP"],"v7-reports","instructions.json").write_text(json.dumps(files,indent=2))
           print("Instruction assets matching source: 3/3")
           PY
-      - name: Targeted settings disclosure and indicator regression
+      - name: Check derived diagnostic reference and canonical trigger dictionary
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          (
+            python3 ci/embed_diagnostic_reference.py --check
+            python3 ci/generate_trigger_data.py --check
+          ) >"$RUNNER_TEMP/v7-reports/derived-reference-check.log" 2>&1 || { echo "Derived reference check failed; encrypted report retained."; exit 1; }
+          echo "Derived diagnostic reference and trigger dictionary verified."
+      - name: Resolve the unchanged pinned KSP implementation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          # Previous run failed resolving the marker, not product code. Use its exact
+          # official implementation coordinate, not another version or a new repository.
+          url=https://repo.maven.apache.org/maven2/com/google/devtools/ksp/symbol-processing-gradle-plugin/2.2.20-2.0.3/symbol-processing-gradle-plugin-2.2.20-2.0.3.pom
+          curl --fail --silent --show-error --connect-timeout 15 --max-time 60 --retry 1 "$url" -o "$RUNNER_TEMP/v7-reports/ksp-pinned-implementation.pom" 2>"$RUNNER_TEMP/v7-reports/ksp-probe.log" || { echo "Pinned KSP implementation unavailable from Maven Central; no substitution."; exit 1; }
+          cat >"$RUNNER_TEMP/v7-ksp.init.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.resolutionStrategy.eachPlugin {
+                  if (requested.id.id == 'com.google.devtools.ksp' && requested.version == '2.2.20-2.0.3') {
+                      useModule('com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.20-2.0.3')
+                  }
+              }
+          }
+          GRADLE
+          echo "Pinned KSP implementation POM available; plugin version unchanged."
+      - name: Consolidated changed settings diagnostics and voice regression
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
-          mkdir -p "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
+          mkdir -p "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR" "$RUNNER_TEMP/v7-reports/pre-apk-xml"
           ok=0
-          for attempt in 1 2; do
-            extra=()
-            if [ "$attempt" -gt 1 ]; then extra+=(--refresh-dependencies); fi
-            if gradle --no-daemon --console=plain --max-workers=2 "${extra[@]}" :app:testDebugUnitTest -PpdfVisualMode=record --tests '*FinalSettingsDisclosureMatrixTest' >"$RUNNER_TEMP/v7-reports/settings-regression.log" 2>&1; then
-              ok=1
-              break
-            fi
-            cp "$RUNNER_TEMP/v7-reports/settings-regression.log" "$RUNNER_TEMP/v7-reports/settings-attempt-$attempt.log"
-            if grep -q "com.google.devtools.ksp.gradle.plugin:2.2.20-2.0.3" "$RUNNER_TEMP/v7-reports/settings-regression.log" && grep -q "could not resolve plugin artifact" "$RUNNER_TEMP/v7-reports/settings-regression.log" && [ "$attempt" -eq 1 ]; then
-              echo "Pinned dependency resolution failed; one bounded refresh."
-            else
-              break
-            fi
-          done
-          mkdir -p "$RUNNER_TEMP/v7-reports/settings-xml"
+          if gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest -PpdfVisualMode=record --tests '*FinalSettingsDisclosureMatrixTest' --tests '*FinalDiagnosticNormativeReferenceTest' --tests '*FinalDiagnosticCentreExportTest' --tests '*DiagnosticSafetyGuardTest' --tests '*DiagnosticSchema5CompatibilityTest' --tests '*FinalAdditionalVoiceModelsTest' --tests '*FinalVoiceDownloadConsentTest' --tests '*FinalVoiceModelPackageTest' --tests '*FinalLocalVoicePolicyTest' --tests '*FinalAlarmSignalSettingsTest' --tests '*FinalNetworkSpeechTest' --tests '*FinalVoiceOptionsUiTest' --tests '*FinalInstructionV7UiTest' >"$RUNNER_TEMP/v7-reports/pre-apk-regression.log" 2>&1; then
+            ok=1
+          fi
           if [ -d app/build/test-results/testDebugUnitTest ]; then
-            find app/build/test-results/testDebugUnitTest -maxdepth 1 -name 'TEST-*.xml' -exec cp {} "$RUNNER_TEMP/v7-reports/settings-xml/" \;
+            find app/build/test-results/testDebugUnitTest -maxdepth 1 -name 'TEST-*.xml' -exec cp {} "$RUNNER_TEMP/v7-reports/pre-apk-xml/" \;
           fi
           python3 - <<'PY'
           import xml.etree.ElementTree as E
           import os,pathlib
           base=pathlib.Path(os.environ["RUNNER_TEMP"]+"/v7-reports")
-          roots=[E.parse(p).getroot() for p in (base/"settings-xml").glob("TEST-*.xml")]
+          roots=[E.parse(p).getroot() for p in (base/"pre-apk-xml").glob("TEST-*.xml")]
           totals={k:sum(int(r.get(k,0)) for r in roots) for k in ("tests","failures","errors","skipped")}
-          print("Targeted test totals:",totals)
-          expected={"FinalSettingsDisclosureMatrixTest"}
+          expected=set(["FinalSettingsDisclosureMatrixTest","FinalDiagnosticNormativeReferenceTest","FinalDiagnosticCentreExportTest","DiagnosticSafetyGuardTest","DiagnosticSchema5CompatibilityTest","FinalAdditionalVoiceModelsTest","FinalVoiceDownloadConsentTest","FinalVoiceModelPackageTest","FinalLocalVoicePolicyTest","FinalAlarmSignalSettingsTest","FinalNetworkSpeechTest","FinalVoiceOptionsUiTest","FinalInstructionV7UiTest"])
           names={r.get("name","").split(".")[-1] for r in roots}
+          print("Consolidated targeted test totals:",totals)
+          print("Required test classes completed:",len(names & expected),"/",len(expected))
+          if not roots: raise SystemExit("No test XML: compilation or dependency resolution blocked; no product test result.")
           assert expected==names
           assert totals["tests"]>0 and not any(totals[k] for k in ("failures","errors","skipped"))
           assert {p.name for p in (base/"settings-indicators").glob("*.png")}=={"language-dark.png","language-light.png","appearance-dark.png","appearance-light.png"}
-          print("Settings indicator evidence: 4/4; required class present.")
+          print("Settings indicator captures: 4/4.")
           PY
           test "$ok" -eq 1
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
           cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
           test -z "$(find app/build -type f -name '*.apk' -print -quit)"
-          echo "Targeted settings matrix passed; no APK, no automatic visual acceptance."
+          echo "Changed-area regression passed; no APK, no full visual or behavioral acceptance."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -163,7 +182,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-settings-746e716
+          name: v7-encrypted-pre-apk-0a53b8c
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
