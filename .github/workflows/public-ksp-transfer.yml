@@ -1,0 +1,84 @@
+name: Public KSP transferable seed
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/gradle-cache-public-pilot]
+    paths: ['.github/workflows/public-ksp-transfer.yml']
+permissions:
+  contents: read
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GRADLE_SHA256: 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Restore official distribution
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/public-gradle/gradle-8.13-bin.zip
+          key: public-gradle-8.13-bin-20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78
+      - name: Verify and unpack Gradle
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/public-gradle"
+          mkdir -p "$d"
+          f="$d/gradle-8.13-bin.zip"
+          if [ ! -f "$f" ]; then
+            curl -fsSL --retry 3 --retry-delay 10 --max-time 180 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$f"
+          fi
+          printf '%s  %s\n' "$GRADLE_SHA256" "$f" | sha256sum -c
+          unzip -q "$f" -d "$RUNNER_TEMP/gradle-dist"
+          echo "$RUNNER_TEMP/gradle-dist/gradle-8.13/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - name: Resolve public KSP dependency graph
+        run: |
+          set -euo pipefail
+          export GRADLE_USER_HOME="$RUNNER_TEMP/public-seed-home"
+          cd research/gradle-cache/ksp
+          start=$SECONDS
+          gradle --no-daemon --console=plain --write-verification-metadata sha256 resolvePublic
+          echo "Online resolution seconds: $((SECONDS-start))"
+          mkdir -p "$RUNNER_TEMP/public-ro"
+          cp -a "$GRADLE_USER_HOME/caches/modules-2" "$RUNNER_TEMP/public-ro/"
+          find "$RUNNER_TEMP/public-ro" -type f \( -name '*.lock' -o -name 'gc.properties' \) -delete
+          cd "$RUNNER_TEMP/public-ro"
+          find modules-2 -type f -print0 | sort -z | xargs -0 -r sha256sum > "$RUNNER_TEMP/seed-manifest.sha256"
+          test -s "$RUNNER_TEMP/seed-manifest.sha256"
+          echo "Seed file count: $(wc -l < "$RUNNER_TEMP/seed-manifest.sha256")"
+      - name: Offline resolution in fresh Gradle home
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-ro"
+          sha256sum --quiet -c "$RUNNER_TEMP/seed-manifest.sha256"
+          chmod -R a-w "$RUNNER_TEMP/public-ro"
+          export GRADLE_RO_DEP_CACHE="$RUNNER_TEMP/public-ro"
+          export GRADLE_USER_HOME="$RUNNER_TEMP/fresh-offline-home"
+          cd "$GITHUB_WORKSPACE/research/gradle-cache/ksp"
+          start=$SECONDS
+          gradle --offline --no-daemon --console=plain --project-cache-dir "$RUNNER_TEMP/fresh-project-cache" resolvePublic
+          echo "Offline resolution seconds: $((SECONDS-start))"
+          cd "$RUNNER_TEMP/public-ro"
+          sha256sum --quiet -c "$RUNNER_TEMP/seed-manifest.sha256"
+          echo "OFFLINE_PUBLIC_KSP_RESOLUTION_OK"
+      - name: Package isolated public seed
+        run: |
+          set -euo pipefail
+          test -s research/gradle-cache/ksp/gradle/verification-metadata.xml
+          mkdir -p "$RUNNER_TEMP/public-transfer"
+          cp "$RUNNER_TEMP/seed-manifest.sha256" "$RUNNER_TEMP/public-transfer/"
+          cp research/gradle-cache/ksp/gradle/verification-metadata.xml "$RUNNER_TEMP/public-transfer/"
+          tar -C "$RUNNER_TEMP/public-ro" --sort=name --owner=0 --group=0 --numeric-owner -czf "$RUNNER_TEMP/public-transfer/modules-2.tar.gz" modules-2
+          cd "$RUNNER_TEMP/public-transfer"
+          sha256sum modules-2.tar.gz seed-manifest.sha256 verification-metadata.xml | tee SHA256SUMS
+          echo "PUBLIC_SEED_TRANSFER_READY"
+      - name: Upload public seed only
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-ksp-2.2.20-2.0.3-gradle-8.13-seed
+          path: ${{ runner.temp }}/public-transfer/
+          retention-days: 14
+          if-no-files-found: error
