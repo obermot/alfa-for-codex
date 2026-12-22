@@ -1,4 +1,4 @@
-name: V7 final two-change targeted verification
+name: V7 0.1.30 gated test APK batch
 on:
   push:
     branches:
@@ -13,15 +13,15 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 90
     env:
-      SOURCE_SHA: d8a64c969911c25ec425957954013c3104c0e111
+      SOURCE_SHA: e666444f7e84b95471ecb3d02058a169e083d7fc
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: d8a64c969911c25ec425957954013c3104c0e111
+          ref: e666444f7e84b95471ecb3d02058a169e083d7fc
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -105,89 +105,133 @@ jobs:
           }
           GRADLE
           echo "Pinned KSP implementation POM available; plugin version unchanged."
-      - name: Resolve actual runtime binaries and verify exact license delta without packaging
-        id: license
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory resolution blocked; encrypted log retained."; exit 1; }
-          python3 ci/v7_license_delta_refresh.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" --plan docs/feedback-0.1.29/implementation/V7_LICENSE_DELTA_b4e3fcf.json >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact composition license gate blocked; encrypted log retained."; exit 1; }
-          echo "Exact debug composition candidate passed existing NZ-LIC-001, no APK."
-      - name: Targeted counter and language palette tests plus p17 and p74
+      - name: Targeted repeat summary regression and visual metrics
         id: regression
-        if: always() && steps.ksp.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          export NEZ_V7_PAGES=17,74
+          export NEZ_V7_PAGES=56,58
           export NEZ_UI_LANGUAGE=ru
-          export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
-          mkdir -p "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
-          total_rc=0
           for theme in light dark; do
             export NEZ_UI_THEME="$theme"
             export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/captures-$theme"
             mkdir -p "$NEZ_V7_CAPTURE_DIR"
             filters=(--tests com.nezabudka.testharness.FinalPdf87GoldenTest.referenceCandidates)
             if [ "$theme" = light ]; then
-              filters+=(--tests com.nezabudka.testharness.FinalMixedMemoUiTest --tests com.nezabudka.testharness.FinalSettingsDisclosureMatrixTest)
+              filters+=(--tests com.nezabudka.testharness.FinalExpandedExceptSummaryTest --tests com.nezabudka.testharness.FinalScheduleTypographyUiTest)
             fi
             set +e
             gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --rerun -PpdfVisualMode=record "${filters[@]}" >"$RUNNER_TEMP/v7-reports/targeted-$theme.log" 2>&1
             rc=$?
             set -e
-            if [ "$rc" -ne 0 ]; then total_rc=1; fi
             printf '%s\n' "$rc" >"$RUNNER_TEMP/v7-reports/exit-$theme.txt"
             if [ -d app/build/test-results/testDebugUnitTest ]; then
               cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/tests-$theme"
             fi
+            test "$rc" -eq 0 || { echo "Targeted regression blocked; encrypted evidence retained."; exit 1; }
           done
           python3 - <<'PY'
-          import os, pathlib, json, xml.etree.ElementTree as E
+          import os,pathlib,json,xml.etree.ElementTree as E
           base=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          expected={"light":{"FinalMixedMemoUiTest":8,"FinalSettingsDisclosureMatrixTest":5,"FinalPdf87GoldenTest":1},"dark":{"FinalPdf87GoldenTest":1}}
-          result={}
-          for theme, want in expected.items():
+          expected={"light":{"FinalExpandedExceptSummaryTest":4,"FinalScheduleTypographyUiTest":5,"FinalPdf87GoldenTest":1},"dark":{"FinalPdf87GoldenTest":1}}
+          results={}
+          for theme,want in expected.items():
               rows={}
               for p in (base/("tests-"+theme)).glob("TEST-*.xml"):
                   root=E.parse(p).getroot()
-                  name=root.get("name","").split(".")[-1]
-                  rows[name]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
-              result[theme]=rows
-          (base/"targeted-summary.json").write_text(json.dumps(result,indent=2))
-          for theme,want in expected.items():
-              rows=result[theme]
-              assert set(rows)==set(want), "Unexpected or incomplete target test classes"
-              for name,n in want.items():
-                  assert rows[name]=={"tests":n,"failures":0,"errors":0,"skipped":0}, "Target test failed or incomplete"
-              assert {p.name for p in (base/("captures-"+theme)).glob("*.png")}=={"page-17-reference.png","page-74-reference.png"}
-          assert len(list((base/"settings-indicators").glob("*.png")))==4
-          print("Targeted tests: 15/15; 4 p17/p74 captures and 4 settings captures. RECORD only, not visual acceptance.")
+                  rows[root.get("name","").split(".")[-1]]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
+              results[theme]=rows
+              assert set(rows)==set(want)
+              for name,n in want.items(): assert rows[name]=={"tests":n,"failures":0,"errors":0,"skipped":0}
+          (base/"targeted-summary.json").write_text(json.dumps(results,indent=2))
+          visual={}
+          for theme in ("light","dark"):
+              for page,header,times in [(56,"Ежедневно, кроме вт, сб",["20:00"]),(58,"Ежедневно, кроме вт, ср, сб",["15:00","19:00","22:00"])]:
+                  stem=base/("captures-"+theme)/f"page-{page:02d}-reference"
+                  assert stem.with_suffix(".png").is_file()
+                  metrics=json.loads(stem.with_name(stem.name+"-text.json").read_text())
+                  title=[r for r in metrics if r["text"]==header and any(900<x["baseline"]<1030 for x in r["lines"])]
+                  assert len(title)==1 and len(title[0]["lines"])==1 and not title[0]["hasVisualOverflow"]
+                  line=title[0]["lines"][0]
+                  rows=[]
+                  for t in times:
+                      found=[r for r in metrics if r["text"]==t and any(line["baseline"]<x["baseline"]<=1100 for x in r["lines"])]
+                      assert len(found)==1 and not found[0]["hasVisualOverflow"]
+                      rows.append(found[0]["lines"][0])
+                  assert max(x["baseline"] for x in rows)-min(x["baseline"] for x in rows)<=2
+                  assert all(x["right"]<=940 for x in rows)
+                  visual[f"{theme}-{page}"]={"header":line,"times":rows}
+          (base/"repeat-visual-metrics.json").write_text(json.dumps(visual,ensure_ascii=False,indent=2))
+          print("Targeted tests 11/11; four two-line summary captures verified by actual text metrics. RECORD only; not full visual acceptance.")
           PY
-          test "$total_rc" -eq 0
-      - name: Lint affected app module without APK
-        id: lint
-        if: always() && steps.ksp.outcome == 'success'
+      - name: Lint affected app module
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "App lint blocked; encrypted details retained."; exit 1; }
-          echo "Android lint passed in affected app module."
-      - name: Verify frozen source and no APK
-        if: always() && steps.ksp.outcome == 'success'
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "App lint blocked; encrypted evidence retained."; exit 1; }
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after-tests.txt"
+          cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after-tests.txt"
+          git diff --quiet HEAD -- .
+          echo "Affected app lint and frozen source passed."
+      - name: Revalidate exact license composition before packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Actual runtime inventory blocked."; exit 1; }
+          python3 ci/v7_test_apk_030_preflight.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact version/summary license delta blocked; no APK."; exit 1; }
+          python3 ci/assistant_release_gate.py "$RUNNER_TEMP/v7-reports/runtime.json" --build-id "0.1.30-prepackage" --report "$RUNNER_TEMP/v7-reports/license-prepackage.md" >"$RUNNER_TEMP/v7-reports/license-prepackage.log" 2>&1 || { echo "Unchanged NZ-LIC-001 blocked; no APK."; exit 1; }
+          echo "Actual 0.1.30 prepackage license gate passed."
+      - name: Assemble owner-authorized test APK only after all checks
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          git diff --quiet HEAD -- .
-          test -z "$(find app/build diagnostics/build reminderdata/build -type f -name '*.apk' -print -quit)"
-          echo "Frozen checkout unchanged; no APK generated."
+          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:assembleDebug >"$RUNNER_TEMP/v7-reports/assemble.log" 2>&1 || { echo "APK assembly blocked; encrypted evidence retained."; exit 1; }
+          echo "Assembly completed; independent package verification follows."
+      - name: Verify package signature version CRC alignment and actual licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" >"$RUNNER_TEMP/v7-reports/apksigner.txt" 2>&1
+          "$bt/zipalign" -c -P 16 -v 4 "$apk" >"$RUNNER_TEMP/v7-reports/zipalign.txt" 2>&1
+          "$bt/aapt" dump badging "$apk" >"$RUNNER_TEMP/v7-reports/badging.txt" 2>&1
+          python3 ci/assistant_release_gate.py build/assistant-gate/runtime.json --apk "$apk" --build-id "0.1.30-postpackage" --report "$RUNNER_TEMP/v7-reports/license-postpackage.md" >"$RUNNER_TEMP/v7-reports/license-postpackage.log" 2>&1
+          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json' ':!LICENSE_GATE_RESULT.md'
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,re,zipfile
+          base=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
+          apk=pathlib.Path("app/build/outputs/apk/debug/app-debug.apk")
+          cert="b70ad07d42f80f9b6658b6a0f2148c9159211c1feb3600e85df9a47e934756a1"
+          output=(base/"apksigner.txt").read_text()
+          actual=re.findall(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})",output)
+          assert [x.lower() for x in actual]==[cert]
+          assert "package: name='com.nezabudka.preview' versionCode='130' versionName='0.1.30'" in (base/"badging.txt").read_text()
+          with zipfile.ZipFile(apk) as z:
+              names=z.namelist()
+              assert len(names)==len(set(names)) and z.testzip() is None
+              assert not any(n.lower().endswith((".keystore",".pem",".pdf",".har")) for n in names)
+              assert "AndroidManifest.xml" in names and any(n.startswith("classes") and n.endswith(".dex") for n in names)
+          assert apk.stat().st_size<=150000000
+          lock=base/"license-candidate/THIRD_PARTY_LOCK.candidate.json"
+          assert lock.read_bytes()==pathlib.Path("THIRD_PARTY_LOCK.json").read_bytes()
+          assert len(json.loads((base/"license-candidate/notice-inventory.json").read_text()))==85
+          proof={"versionName":"0.1.30","versionCode":130,"applicationId":"com.nezabudka.preview","source_checkout":os.environ["SOURCE_SHA"],
+                 "production_source":"21d6e9ba2d378054f1a3cb66ac8801e87ed9dc79","sha256":hashlib.file_digest(apk.open("rb"),"sha256").hexdigest(),
+                 "bytes":apk.stat().st_size,"certificate_sha256":cert,"zip_crc_valid":True,"zipalign_16kb_valid":True,
+                 "license_prepackage":"PASS","license_postpackage":"PASS","full_visual_owner_acceptance":False,"physical_device_tested":False,"test_apk":True}
+          (base/"build.json").write_text(json.dumps(proof,indent=2)+"\n")
+          PY
+          cp "$apk" "$RUNNER_TEMP/v7-reports/Nezabudka-0.1.30.apk"
+          echo "Verified test APK retained only in encrypted report. Full owner/device acceptance remains separate."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -231,7 +275,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-targeted-d8a64c9
+          name: v7-encrypted-test-apk-030
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
