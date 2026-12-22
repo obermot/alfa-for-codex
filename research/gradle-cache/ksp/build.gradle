@@ -1,0 +1,11 @@
+repositories { mavenCentral() }
+configurations { publicKsp }
+dependencies { publicKsp 'com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.20-2.0.3' }
+tasks.register('resolvePublic') {
+    doLast {
+        def files = configurations.publicKsp.resolve()
+        assert !files.empty
+        assert files.any { it.name == 'symbol-processing-gradle-plugin-2.2.20-2.0.3.jar' }
+        println "Resolved public dependency files: " + files.size()
+    }
+}
