@@ -81,7 +81,7 @@ jobs:
           set -euo pipefail
           umask 077
           export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
-          mkdir -p "$NEZ_CALENDAR_HEADER_CAPTURE_DIR"
+          mkdir -p "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
           ok=0
           for attempt in 1 2; do
             extra=()
