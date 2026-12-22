@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 7664a4c04b6781d6faaf94c3a83dfca33190b992
+      SOURCE_SHA: 02ba7a226b0684c33888de6c0a5730e493ef11d4
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 7664a4c04b6781d6faaf94c3a83dfca33190b992
+          ref: 02ba7a226b0684c33888de6c0a5730e493ef11d4
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -111,7 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          classes=(FinalAssistantScenarioTest FinalTriggerLexiconTest FinalAssistantCoreIntegrationTest FinalCompanionIntegrationTest FinalVoiceIntentIntegrationTest FinalOwner030DialogTest FinalOwner031UiTest FinalClockRuntimeUiTest FinalFeedback12UiTest FinalFeedback029V7UiTest FinalSettingsContextVoiceUiTest FinalPdf87MeasuredUiTest FinalOwnerPacket14UiTest FinalPdfGeometryRegressionTest FinalUserBatchUiContractTest)
+          classes=(FinalOwner031PolicyTest FinalAssistantScenarioTest FinalTriggerLexiconTest FinalAssistantCoreIntegrationTest FinalCompanionIntegrationTest FinalVoiceIntentIntegrationTest FinalOwner030DialogTest FinalOwner031UiTest FinalClockRuntimeUiTest FinalFeedback12UiTest FinalFeedback029V7UiTest FinalSettingsContextVoiceUiTest FinalPdf87MeasuredUiTest FinalOwnerPacket14UiTest FinalPdfGeometryRegressionTest FinalUserBatchUiContractTest)
           filters=()
           for cls in "${classes[@]}"; do filters+=(--tests "com.nezabudka.testharness.$cls"); done
           set +e
@@ -133,7 +133,7 @@ jobs:
               root=ET.parse(file).getroot()
               rows[root.get("name","").split(".")[-1]]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
           (p/"targeted-summary.json").write_text(json.dumps(rows,indent=2))
-          expected={"FinalAssistantScenarioTest","FinalTriggerLexiconTest","FinalAssistantCoreIntegrationTest","FinalCompanionIntegrationTest","FinalVoiceIntentIntegrationTest","FinalOwner030DialogTest","FinalOwner031UiTest","FinalClockRuntimeUiTest","FinalFeedback12UiTest","FinalFeedback029V7UiTest","FinalSettingsContextVoiceUiTest","FinalPdf87MeasuredUiTest","FinalOwnerPacket14UiTest","FinalPdfGeometryRegressionTest","FinalUserBatchUiContractTest"}
+          expected={"FinalOwner031PolicyTest","FinalAssistantScenarioTest","FinalTriggerLexiconTest","FinalAssistantCoreIntegrationTest","FinalCompanionIntegrationTest","FinalVoiceIntentIntegrationTest","FinalOwner030DialogTest","FinalOwner031UiTest","FinalClockRuntimeUiTest","FinalFeedback12UiTest","FinalFeedback029V7UiTest","FinalSettingsContextVoiceUiTest","FinalPdf87MeasuredUiTest","FinalOwnerPacket14UiTest","FinalPdfGeometryRegressionTest","FinalUserBatchUiContractTest"}
           assert set(rows)==expected, "Missing requested test classes"
           assert all(r["tests"]>0 and r["failures"]==r["errors"]==r["skipped"]==0 for r in rows.values())
           PY
