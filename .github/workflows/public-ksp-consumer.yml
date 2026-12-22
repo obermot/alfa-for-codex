@@ -1,0 +1,62 @@
+name: Public KSP cross-branch consumption trial
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/gradle-cache-consumer]
+    paths: ['.github/workflows/public-ksp-consumer.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  consume:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download pinned public seed
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '17591536841'
+          run-id: '51162031439'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/seed
+      - name: Verify independently recorded package hashes and unpack
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/seed"
+          printf '%s\n' '11fbeab9dfb5db928d51e6acc2a624ef9e44027d08691affec479e203524c74a  modules-2.tar.gz' '8cb8d726b916a284b9bee8ba8c5af34684334b45e94f6fe13900d79088eca6de  seed-manifest.sha256' 'd21bf7f4cae20ef248a20c78b991b9e425c4eb57f8e7ae718afc925b757cb4a5  verification-metadata.xml' | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/public-ro"
+          python3 - <<'PY'
+          import tarfile, os
+          from pathlib import PurePosixPath
+          with tarfile.open("modules-2.tar.gz") as t:
+              for m in t.getmembers():
+                  p=PurePosixPath(m.name)
+                  assert p.parts and p.parts[0]=="modules-2" and ".." not in p.parts and not p.is_absolute()
+                  assert m.isfile() or m.isdir()
+              t.extractall(os.environ["RUNNER_TEMP"]+"/public-ro", filter="data")
+          PY
+          cd "$RUNNER_TEMP/public-ro"
+          sha256sum --quiet -c "$RUNNER_TEMP/seed/seed-manifest.sha256"
+          chmod -R a-w "$RUNNER_TEMP/public-ro"
+      - name: Obtain official Gradle distribution
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --retry-delay 10 --max-time 180 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o gradle.zip
+          printf '%s\n' '20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  gradle.zip' | sha256sum -c
+          unzip -q gradle.zip
+          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - name: Strict offline dependency verification
+        run: |
+          set -euo pipefail
+          export GRADLE_USER_HOME="$RUNNER_TEMP/fresh-consumer-home"
+          export GRADLE_RO_DEP_CACHE="$RUNNER_TEMP/public-ro"
+          cd research/gradle-cache/ksp
+          mkdir -p gradle
+          cp "$RUNNER_TEMP/seed/verification-metadata.xml" gradle/
+          gradle --offline --no-daemon --dependency-verification strict --console=plain --project-cache-dir "$RUNNER_TEMP/fresh-project" resolvePublic
+          echo CROSS_BRANCH_PUBLIC_SEED_OK
