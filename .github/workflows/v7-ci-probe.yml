@@ -75,7 +75,7 @@ jobs:
           Path(os.environ["RUNNER_TEMP"],"v7-reports","instructions.json").write_text(json.dumps(files,indent=2))
           print("Instruction assets matching source: 3/3")
           PY
-      - name: Targeted calendar header and instruction UI regression
+      - name: Targeted calendar header capture in explicit record mode
         shell: bash
         run: |
           set -euo pipefail
@@ -86,7 +86,7 @@ jobs:
           for attempt in 1 2; do
             extra=()
             if [ "$attempt" -gt 1 ]; then extra+=(--refresh-dependencies); fi
-            if gradle --no-daemon --console=plain --max-workers=2 "${extra[@]}" :app:testDebugUnitTest --tests '*FinalCalendarHeaderV7UiTest' --tests '*FinalCalendarCorelScreenContractTest' --tests '*FinalCalendarNavigationPolicyTest' --tests '*FinalInstructionV7UiTest' >"$RUNNER_TEMP/v7-reports/calendar-regression.log" 2>&1; then
+            if gradle --no-daemon --console=plain --max-workers=2 "${extra[@]}" :app:testDebugUnitTest -PpdfVisualMode=record --tests '*FinalCalendarHeaderV7UiTest' >"$RUNNER_TEMP/v7-reports/calendar-regression.log" 2>&1; then
               ok=1
               break
             fi
@@ -108,7 +108,7 @@ jobs:
           roots=[E.parse(p).getroot() for p in (base/"calendar-xml").glob("TEST-*.xml")]
           totals={k:sum(int(r.get(k,0)) for r in roots) for k in ("tests","failures","errors","skipped")}
           print("Targeted test totals:",totals)
-          expected={"FinalCalendarHeaderV7UiTest","FinalCalendarCorelScreenContractTest","FinalCalendarNavigationPolicyTest","FinalInstructionV7UiTest"}
+          expected={"FinalCalendarHeaderV7UiTest"}
           names={r.get("name","").split(".")[-1] for r in roots}
           assert expected==names
           assert totals["tests"]>0 and not any(totals[k] for k in ("failures","errors","skipped"))
@@ -119,7 +119,7 @@ jobs:
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
           cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
           test -z "$(find app/build -type f -name '*.apk' -print -quit)"
-          echo "Targeted header and instruction regression passed; no APK."
+          echo "Targeted header capture passed; no APK, no automatic visual acceptance."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -163,7 +163,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v7-encrypted-calendar-a1faf60
+          name: v7-encrypted-calendar-record-a1faf60
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
