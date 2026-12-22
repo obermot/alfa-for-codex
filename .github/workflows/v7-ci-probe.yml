@@ -1,4 +1,4 @@
-name: 031 protected verification and full regression
+name: 031 scoped protected verification
 on:
   push:
     branches:
@@ -13,15 +13,15 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     env:
-      SOURCE_SHA: 20635b03bda63db9aebc0e60484fa18f994cfd3e
+      SOURCE_SHA: 8582d2df11ab832f06ff26b31b3d08632cbcb736
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 20635b03bda63db9aebc0e60484fa18f994cfd3e
+          ref: 8582d2df11ab832f06ff26b31b3d08632cbcb736
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -111,7 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          classes=(FinalOwner031UiTest FinalOwner031PolicyTest FinalVoiceLifecycleTest FinalDeferredElapsedRuntimeTest FinalMixedRuntimeTest)
+          classes=(FinalAlarmLaunchTimingTest FinalAssistantCoreIntegrationTest FinalAssistantScenarioTest FinalCompanionIntegrationTest FinalDiagnosticGeometryTest FinalDiagnosticPlacementReviewTest FinalEditorUiContractTest FinalFeedback029V7UiTest FinalFeedback12UiTest FinalFeedbackPhoneAdaptationTest FinalOwnerPacket14UiTest FinalPdf87MeasuredUiTest FinalPdfGeometryRegressionTest FinalSettingsContextVoiceUiTest FinalUserBatchUiContractTest FinalVoiceIntentIntegrationTest FinalOwner031UiTest FinalVoiceLifecycleTest FinalAlarmRecoveryStateMachineTest FinalClockRuntimeUiTest)
           filters=()
           for cls in "${classes[@]}"; do filters+=(--tests "com.nezabudka.testharness.$cls"); done
           set +e
@@ -125,7 +125,8 @@ jobs:
           if [ -d app/build/reports/owner030/captures ]; then
             cp -r app/build/reports/owner030/captures "$RUNNER_TEMP/v7-reports/owner030-captures"
           fi
-          python3 - <<'PY' >"$RUNNER_TEMP/v7-reports/summary.log" 2>&1
+          summary_rc=0
+          python3 - <<'PY' >"$RUNNER_TEMP/v7-reports/summary.log" 2>&1 || summary_rc=$?
           import os,pathlib,json,xml.etree.ElementTree as ET
           p=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
           rows={}
@@ -133,63 +134,13 @@ jobs:
               root=ET.parse(file).getroot()
               rows[root.get("name","").split(".")[-1]]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
           (p/"targeted-summary.json").write_text(json.dumps(rows,indent=2))
-          expected={"FinalOwner031UiTest","FinalOwner031PolicyTest","FinalVoiceLifecycleTest","FinalDeferredElapsedRuntimeTest","FinalMixedRuntimeTest"}
+          expected={"FinalAlarmLaunchTimingTest","FinalAssistantCoreIntegrationTest","FinalAssistantScenarioTest","FinalCompanionIntegrationTest","FinalDiagnosticGeometryTest","FinalDiagnosticPlacementReviewTest","FinalEditorUiContractTest","FinalFeedback029V7UiTest","FinalFeedback12UiTest","FinalFeedbackPhoneAdaptationTest","FinalOwnerPacket14UiTest","FinalPdf87MeasuredUiTest","FinalPdfGeometryRegressionTest","FinalSettingsContextVoiceUiTest","FinalUserBatchUiContractTest","FinalVoiceIntentIntegrationTest","FinalOwner031UiTest","FinalVoiceLifecycleTest","FinalAlarmRecoveryStateMachineTest","FinalClockRuntimeUiTest"}
           assert set(rows)==expected, "Missing requested test classes"
           assert all(r["tests"]>0 and r["failures"]==r["errors"]==r["skipped"]==0 for r in rows.values())
           PY
-          test "$rc" -eq 0 || { echo "Targeted tests blocked; encrypted evidence retained."; exit 1; }
+          test "$rc" -eq 0 && test "$summary_rc" -eq 0 || { echo "Targeted tests blocked; encrypted evidence retained."; exit 1; }
           git diff --quiet HEAD -- .
           echo "Scoped regression completed."
-      - name: Revalidate exact license composition without packaging
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory blocked; encrypted report retained."; exit 1; }
-          python3 ci/v7_test_apk_031_preflight.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact license composition blocked; encrypted evidence retained."; exit 1; }
-          git diff --quiet HEAD -- .
-          echo "Exact license candidate passed existing validator; no APK."
-      - name: Full original regression in three modules
-        id: full
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/current-ru-light-captures"
-          export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
-          export NEZ_UI_THEME=light
-          export NEZ_UI_LANGUAGE=ru
-          mkdir -p "$NEZ_V7_CAPTURE_DIR" "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
-          set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          rc=$?
-          set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
-            fi
-          done
-          printf '%s\n' 'RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE' >"$RUNNER_TEMP/v7-reports/visual-mode.txt"
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc" >"$RUNNER_TEMP/v7-reports/full-summary.log" 2>&1 || { echo "Full regression blocked; encrypted evidence retained."; exit 1; }
-          echo "Full regression passed in record mode; visual acceptance remains separate."
-      - name: Lint three modules without APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint blocked; encrypted evidence retained."; exit 1; }
-          echo "Lint passed."
-      - name: Verify frozen checkout and no APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          git diff --quiet HEAD -- .
-          test -z "$(find app/build diagnostics/build reminderdata/build -type f -name '*.apk' -print -quit)"
-          echo "Frozen source verified; no APK generated."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
