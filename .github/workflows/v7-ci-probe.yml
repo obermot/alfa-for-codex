@@ -1,4 +1,4 @@
-name: 031 DF-A01 scoped evidence regression
+name: 031 final candidate full regression
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 8d84f8d3934e30d8555d486f425e26575d4e241f
+      SOURCE_SHA: 37f06b0741abd568dd90561308e8eed6085181a5
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -188,7 +188,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 8d84f8d3934e30d8555d486f425e26575d4e241f
+          ref: 37f06b0741abd568dd90561308e8eed6085181a5
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -281,41 +281,45 @@ jobs:
           }
           GRADLE
           echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
-      - name: Run scoped Android regression without packaging
-        id: regression
+      - name: Revalidate exact license composition without packaging
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          classes=(FinalDiagnosticHostChecksTest FinalDiagnosticIntegratedTest DiagnosticScreenDataTest DiagnosticRestoreTest FinalDiagnosticScreenBindingTest FinalVoiceLifecycleTest FinalAssistantCoreIntegrationTest FinalUkEnVoiceGrammarTest FinalDiagnosticV7UiTest)
-          filters=()
-          for cls in "${classes[@]}"; do filters+=(--tests "com.nezabudka.testharness.$cls"); done
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory blocked; encrypted report retained."; exit 1; }
+          python3 ci/v7_test_apk_df_preflight.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact license composition blocked; encrypted evidence retained."; exit 1; }
+          git diff --quiet HEAD -- .
+          echo "Exact license candidate passed existing validator; no APK."
+      - name: Full original regression in three modules
+        id: full
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/current-ru-light-captures"
+          export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
+          export NEZ_UI_THEME=light
+          export NEZ_UI_LANGUAGE=ru
+          mkdir -p "$NEZ_V7_CAPTURE_DIR" "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest "${filters[@]}" >"$RUNNER_TEMP/v7-reports/targeted.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
           rc=$?
           set -e
-          printf '%s\n' "$rc" >"$RUNNER_TEMP/v7-reports/targeted-exit.txt"
-          if [ -d app/build/test-results/testDebugUnitTest ]; then
-            cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/test-results"
-          fi
-          if [ -d app/build/reports/owner030/captures ]; then
-            cp -r app/build/reports/owner030/captures "$RUNNER_TEMP/v7-reports/owner030-captures"
-          fi
-          python3 - <<'PY' >"$RUNNER_TEMP/v7-reports/summary.log" 2>&1
-          import os,pathlib,json,xml.etree.ElementTree as ET
-          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          rows={}
-          for file in (p/"test-results").glob("TEST-*.xml"):
-              root=ET.parse(file).getroot()
-              rows[root.get("name","").split(".")[-1]]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
-          (p/"targeted-summary.json").write_text(json.dumps(rows,indent=2))
-          expected={"FinalDiagnosticHostChecksTest","FinalDiagnosticIntegratedTest","DiagnosticScreenDataTest","DiagnosticRestoreTest","FinalDiagnosticScreenBindingTest","FinalVoiceLifecycleTest","FinalAssistantCoreIntegrationTest","FinalUkEnVoiceGrammarTest","FinalDiagnosticV7UiTest"}
-          assert set(rows)==expected, "Missing requested test classes"
-          assert all(r["tests"]>0 and r["failures"]==r["errors"]==r["skipped"]==0 for r in rows.values())
-          PY
-          test "$rc" -eq 0 || { echo "Targeted tests blocked; encrypted evidence retained."; exit 1; }
-          git diff --quiet HEAD -- .
-          echo "Scoped regression completed."
+          for module in app diagnostics reminderdata; do
+            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
+              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
+            fi
+          done
+          printf '%s\n' 'RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE' >"$RUNNER_TEMP/v7-reports/visual-mode.txt"
+          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc" >"$RUNNER_TEMP/v7-reports/full-summary.log" 2>&1 || { echo "Full regression blocked; encrypted evidence retained."; exit 1; }
+          echo "Full regression passed in record mode; visual acceptance remains separate."
+      - name: Lint three modules without APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint blocked; encrypted evidence retained."; exit 1; }
+          echo "Lint passed."
       - name: Verify frozen checkout and no APK
         shell: bash
         run: |
