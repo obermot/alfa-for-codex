@@ -115,6 +115,75 @@ jobs:
                   with report.open("a") as out: out.write("CACHE_ADMITTED: 14/14 independent SHA256 matches; read-only seed. Full Android resolution still unproven.\n")
                   print("Pinned public seed admitted read-only.")
           PY
+      - name: Restore public Robolectric SDK bytes
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/public-robolectric
+          key: public-robolectric-28-35-i7-sha256-v1
+      - name: Admit exact public Robolectric SDKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import hashlib, os, re, shutil, urllib.request, zipfile
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"public-robolectric"
+          root.mkdir(exist_ok=True)
+          if root.is_symlink(): raise RuntimeError("unsafe cache root")
+          report=Path(os.environ["RUNNER_TEMP"])/"v7-reports"/"robolectric-cache.txt"
+          versions=("9-robolectric-4913185-2-i7","15-robolectric-12650502-i7")
+          central="https://repo.maven.apache.org/maven2/"
+          mirror="https://maven-central.storage-download.googleapis.com/maven2/"
+          def read_hash(url):
+              with urllib.request.urlopen(url,timeout=25) as response:
+                  raw=response.read(512).decode("ascii").strip().split()
+              if not raw or not re.fullmatch(r"[0-9a-fA-F]{64}",raw[0]): raise ValueError("invalid checksum")
+              return raw[0].lower()
+          def digest(p):
+              with p.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
+          for version in versions:
+              name="android-all-instrumented-"+version+".jar"
+              rel="org/robolectric/android-all-instrumented/"+version+"/"+name
+              checks={}
+              for source in (central,mirror):
+                  try: checks[source]=read_hash(source+rel+".sha256")
+                  except (OSError,ValueError,UnicodeError): pass
+              if len(set(checks.values()))>1: raise RuntimeError("upstream disagreement")
+              if not checks: raise RuntimeError("independent upstream SHA256 unavailable")
+              expected=next(iter(checks.values()))
+              dest=root/name
+              if dest.is_symlink() or (dest.exists() and not dest.is_file()): raise RuntimeError("unsafe cache entry")
+              reused=dest.exists()
+              if reused and digest(dest)!=expected: raise RuntimeError("cache SHA256 mismatch")
+              if not reused:
+                  # Download bytes from the other endpoint than the checksum source.
+                  candidates=[x for x in (mirror,central) if any(y!=x for y in checks)]
+                  tmp=root/(name+".partial")
+                  if tmp.exists() or tmp.is_symlink(): raise RuntimeError("unexpected partial")
+                  for source in candidates:
+                      try:
+                          with urllib.request.urlopen(source+rel,timeout=90) as response,tmp.open("xb") as out:
+                              shutil.copyfileobj(response,out)
+                      except OSError:
+                          tmp.unlink(missing_ok=True)
+                          continue
+                      if digest(tmp)!=expected: raise RuntimeError("download SHA256 mismatch")
+                      tmp.rename(dest)
+                      break
+                  if not dest.exists(): raise RuntimeError("verified SDK download unavailable")
+              with zipfile.ZipFile(dest) as z:
+                  if not z.namelist(): raise RuntimeError("empty SDK")
+              with report.open("a") as out: out.write(f"{name} {expected} {'REUSED' if reused else 'FETCHED'}\n")
+          allowed={"android-all-instrumented-"+v+".jar" for v in versions}
+          if {p.name for p in root.iterdir()}!=allowed: raise RuntimeError("unexpected cache content")
+          PY
+          echo "Both public SDKs verified."
+      - name: Persist verified public Robolectric SDKs before private checkout
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/public-robolectric
+          key: public-robolectric-28-35-i7-sha256-v1
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
@@ -197,6 +266,17 @@ jobs:
                   if (requested.id.id == 'com.google.devtools.ksp' && requested.version == '2.2.20-2.0.3') {
                       useModule('com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.20-2.0.3')
                   }
+              }
+          }
+          gradle.projectsEvaluated {
+              def app = gradle.rootProject.project(':app')
+              // Keep the original task and dependencies; substitute only the two exact public configurations.
+              ['robolectricSdk28':'9-robolectric-4913185-2-i7','robolectricSdk35':'15-robolectric-12650502-i7'].each { configName, version ->
+                  def cfg = app.configurations.getByName(configName)
+                  def sdk = new File(System.getenv('RUNNER_TEMP'), "public-robolectric/android-all-instrumented-${version}.jar")
+                  if (!sdk.isFile()) throw new GradleException('Verified SDK missing')
+                  cfg.dependencies.clear()
+                  app.dependencies.add(configName, app.files(sdk))
               }
           }
           GRADLE
