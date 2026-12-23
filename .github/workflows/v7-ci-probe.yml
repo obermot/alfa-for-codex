@@ -1,4 +1,4 @@
-name: 031 local notices and temporal regression
+name: 031 combined diagnostic and deletion regression
 on:
   push:
     branches:
@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      SOURCE_SHA: f21f99bcf5da0c298850de3bd5c3b9d983035d43
+      SOURCE_SHA: 22ea3b6a17a11089fbc5a15b9bd16ac68ce15187
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: f21f99bcf5da0c298850de3bd5c3b9d983035d43
+          ref: 22ea3b6a17a11089fbc5a15b9bd16ac68ce15187
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -111,7 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          classes=(TemporalParserTest FinalVoiceCommandRouterTest FinalVoiceTemporalBoundaryTest FinalUkEnVoiceGrammarTest FinalVoiceLifecycleTest FinalAssistantScenarioTest FinalDiagnosticScreensTest FinalDiagnosticScreenBindingTest DiagnosticScreenDataTest FinalDiagnosticReportUiTest FinalDiagnosticNormativeReferenceTest)
+          classes=(FinalAssistantDialogTest FinalAssistantCoreIntegrationTest FinalAssistantScenarioTest FinalVoiceIntentIntegrationTest FinalCompanionIntegrationTest FinalVoiceLifecycleTest FinalVoiceCommandRouterTest FinalCalendarCorelScreenContractTest FinalClockRuntimeUiTest FinalFeedback12UiTest FinalDiagnosticScreensTest FinalDiagnosticScreenBindingTest FinalDiagnosticReportUiTest FinalDiagnosticIntegratedTest DiagnosticScreenDataTest FinalDiagnosticNormativeReferenceTest FinalOwner031UiTest FinalPdfGeometryRegressionTest)
           filters=()
           for cls in "${classes[@]}"; do filters+=(--tests "com.nezabudka.testharness.$cls"); done
           set +e
@@ -134,7 +134,7 @@ jobs:
               root=ET.parse(file).getroot()
               rows[root.get("name","").split(".")[-1]]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
           (p/"targeted-summary.json").write_text(json.dumps(rows,indent=2))
-          expected={"TemporalParserTest","FinalVoiceCommandRouterTest","FinalVoiceTemporalBoundaryTest","FinalUkEnVoiceGrammarTest","FinalVoiceLifecycleTest","FinalAssistantScenarioTest","FinalDiagnosticScreensTest","FinalDiagnosticScreenBindingTest","DiagnosticScreenDataTest","FinalDiagnosticReportUiTest","FinalDiagnosticNormativeReferenceTest"}
+          expected={"FinalAssistantDialogTest","FinalAssistantCoreIntegrationTest","FinalAssistantScenarioTest","FinalVoiceIntentIntegrationTest","FinalCompanionIntegrationTest","FinalVoiceLifecycleTest","FinalVoiceCommandRouterTest","FinalCalendarCorelScreenContractTest","FinalClockRuntimeUiTest","FinalFeedback12UiTest","FinalDiagnosticScreensTest","FinalDiagnosticScreenBindingTest","FinalDiagnosticReportUiTest","FinalDiagnosticIntegratedTest","DiagnosticScreenDataTest","FinalDiagnosticNormativeReferenceTest","FinalOwner031UiTest","FinalPdfGeometryRegressionTest"}
           assert set(rows)==expected, "Missing requested test classes"
           assert all(r["tests"]>0 and r["failures"]==r["errors"]==r["skipped"]==0 for r in rows.values())
           PY
