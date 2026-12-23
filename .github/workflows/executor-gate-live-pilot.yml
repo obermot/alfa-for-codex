@@ -1,0 +1,114 @@
+name: Executor gate isolated infrastructure pilot
+on:
+  push:
+    branches:
+      - assistant/executor-gate-live-pilot-20261223
+    paths:
+      - .github/workflows/executor-gate-live-pilot.yml
+permissions:
+  contents: read
+concurrency:
+  group: executor-gate-isolated-pilot
+  cancel-in-progress: false
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SOURCE_SHA: e05db88fdf0db32a32467e4d84a26aad8cb6238d
+      POLICY_SHA: 117cc643663d6fe5e009f5b56f81ffd87227b6da
+    steps:
+      - name: Check out exact private pilot
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/nezabudka-for-codex
+          ref: e05db88fdf0db32a32467e4d84a26aad8cb6238d
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: probe-source
+      - name: Check out exact canonical policy
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/nezabudka-for-codex
+          ref: 117cc643663d6fe5e009f5b56f81ffd87227b6da
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: policy-source
+          sparse-checkout: |
+            docs/requirements/EXECUTOR_PLAYBOOK.md
+          sparse-checkout-cone-mode: false
+      - name: Run bounded infrastructure probe
+        shell: bash
+        env:
+          SOURCE_TOKEN: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/executor-probe-reports"
+          (
+            test -n "$SOURCE_TOKEN"
+            test "$(git -C "$GITHUB_WORKSPACE/probe-source" hash-object ci/executor_live_pilot.py)" = 1df781652ae507ae653262f4ef411ee7bd35d580
+            cat >"$RUNNER_TEMP/executor-probe-askpass" <<'ASKPASS'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' x-access-token ;;
+            *Password*) printf '%s\n' "$SOURCE_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          ASKPASS
+            chmod 700 "$RUNNER_TEMP/executor-probe-askpass"
+            export GIT_ASKPASS="$RUNNER_TEMP/executor-probe-askpass"
+            export GIT_TERMINAL_PROMPT=0
+            python3 "$GITHUB_WORKSPACE/probe-source/ci/executor_live_pilot.py" "$GITHUB_WORKSPACE/policy-source" "$GITHUB_WORKSPACE/probe-source" "$SOURCE_SHA" "$POLICY_SHA" "$RUNNER_TEMP/executor-probe-reports"
+          ) >"$RUNNER_TEMP/executor-probe-reports/driver.log" 2>&1 || { rm -f "$RUNNER_TEMP/executor-probe-askpass"; echo "Infrastructure probe blocked; protected evidence retained."; exit 1; }
+          rm -f "$RUNNER_TEMP/executor-probe-askpass"
+          echo "Infrastructure probe: 6/6; no product build; independent review required."
+      - name: Encrypt detailed logs
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/executor-probe-reports"
+          cat >"$RUNNER_TEMP/executor-probe-cert.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
+          BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
+          Fw0yNjEyMjExNTM5NTlaFw0yNzAxMjAxNTM5NTlaMCoxKDAmBgNVBAMMH05lemFi
+          dWRrYSBWNyByZXZpZXcgMjAyNjEyMjEgUjIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
+          jwAwggGKAoIBgQDjZyaiDTeKJNh0HaKyQEJkEJsfTQAQIqVcGMGGv+egStuKEDl6
+          if+YIpv8O/wyx+JAzLC7O/phryF7BtYDsn2N4HjHSIINxli3Z5QTsNgRz5UMuXiQ
+          mMofDkqpow4Vu/VxjlkAukzrQvEMhs/6kngG4gX9qHTzeT1YdCraskzlNH8tU9pW
+          BzviBNz0s/I8uSnH2uGVfeoA0G/ehWxGQkOYtQNknGDVtwo3AUMyrP9QVQJivSmX
+          FSlRo+KpezinuTsb82tNvyW9xPFFsp18+k83sVxG54FjkEwIDsohpjwUZKtSFaLA
+          0XHNem9GJ08PiQD3NBymfcS2CKFBJnBOTDN+oR12jW7HppZrwgXWABlIcl+D0otW
+          AuEc5x5uP79RTWGHgtyohy3Fppy74IoH5exlcvpDBXcgwYF7g4QwQlUgXenmnfHF
+          ZB9svEE2Qn9BydOi65+sDRXQrz4qOjhjk0W04j49WRnfP6kK65t0DCq+gr9lp96E
+          xmI6jefzgfqSz4cCAwEAAaNTMFEwHQYDVR0OBBYEFINoEIqtSXzD4PuuitItCIkH
+          A1NkMB8GA1UdIwQYMBaAFINoEIqtSXzD4PuuitItCIkHA1NkMA8GA1UdEwEB/wQF
+          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHXZLNhmBHMeiCtQHKrkC9qq4eKWC8G0
+          jEjy939eZlkbEwFkV623Z2eo18Af9jrLWJyI1j4uU0+SN5/86dRidMRS7O8HGcBE
+          uis7dhHSBlbyqnZScAeZgfjsFUlo0XFhwecgEQPy/+GuA1EMrbGRFP9X3IFXZ4u8
+          NrsApTp9JpKs4HNYCnfSwBc77Tu89pElymSRM7RhfIgxNAS+f/gMXghvd5wUMmWr
+          hvMDM8aZai/3HBzjAxKaw/qzKYTe+vAvG1I/Ww5VZoUQzIwc98MUNT6VO/lB2sx4
+          hFQezEQrp/QdJ/e4DCRGMIoP7pvCRat3Xc/lVcAqYZ5ZsetPMDyrGDmYPAIUn+eF
+          gG7JP6Z4JTFgqTvXa6bxeFRts+JPOKQiR6+bg73QQHPDt3onavy4O5evZ8CgD6+l
+          epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
+          yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
+          -----END CERTIFICATE-----
+          CERT
+          printf '%s\n' "$SOURCE_SHA" >"$RUNNER_TEMP/executor-probe-reports/source-sha.txt"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/executor-probe-plaintext.tar.gz" executor-probe-reports
+          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/executor-probe-plaintext.tar.gz" -outform DER -out "$RUNNER_TEMP/executor-probe-report.cms" "$RUNNER_TEMP/executor-probe-cert.pem"
+          test -s "$RUNNER_TEMP/executor-probe-report.cms"
+          rm -f "$RUNNER_TEMP/executor-probe-plaintext.tar.gz"
+      - name: Upload encrypted report only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: executor-probe-encrypted-evidence
+          path: ${{ runner.temp }}/executor-probe-report.cms
+          retention-days: 3
+          if-no-files-found: error
