@@ -1,4 +1,4 @@
-name: 031 owner device feedback 24 December regression
+name: 031 owner feedback corrected exact scope and transition regression
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 49c7f5088d457a9be4a03a5565ed0ab9a797038e
+      SOURCE_SHA: f35160bcb5c0968b110a29a9738328d0ff383adb
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -249,7 +249,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 49c7f5088d457a9be4a03a5565ed0ab9a797038e
+          ref: f35160bcb5c0968b110a29a9738328d0ff383adb
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
