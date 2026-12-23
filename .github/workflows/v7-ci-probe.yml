@@ -1,4 +1,4 @@
-name: 031 combined local system male voice and recorder acceptance
+name: 031 protected system voice and recorder test APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: c9458ae328474d35284d24e53afa8c150ca5e18f
+      SOURCE_SHA: 6ed3e820b4835b2664f0f8a4714f2b431d332063
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -249,7 +249,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: c9458ae328474d35284d24e53afa8c150ca5e18f
+          ref: 6ed3e820b4835b2664f0f8a4714f2b431d332063
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -355,56 +355,120 @@ jobs:
           }
           GRADLE
           echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
-      - name: Revalidate exact license composition without packaging
+      - name: Verify approval receipt and previous signed package before assembly
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory blocked; encrypted report retained."; exit 1; }
-          python3 ci/v7_test_apk_system_voice_preflight.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact license composition blocked; encrypted evidence retained."; exit 1; }
+          (
+            python3 - <<'PY'
+          import hashlib,json,pathlib,os,subprocess,re
+          p=pathlib.Path("docs/feedback-0.1.31/device-round-20261223/system-male-voice")
+          receipt=json.loads((p/"PACKAGE_AUTHORIZATION.json").read_text())
+          assert receipt["verification_run"] == 51433079289
+          assert receipt["verified_source"] == "c9458ae328474d35284d24e53afa8c150ca5e18f"
+          assert receipt["full_regression"] == receipt["lint"] == receipt["license"] == "PASS"
+          assert receipt["failures"] == receipt["errors"] == receipt["skipped"] == 0
+          assert receipt["tests"] == 1561 and receipt["module_tests"] == {"app":1549,"diagnostics":6,"reminderdata":6}
+          assert receipt["lock_sha256"] == hashlib.sha256(pathlib.Path("THIRD_PARTY_LOCK.json").read_bytes()).hexdigest()
+          # Verify that the actual source/test blobs are exactly the ones covered by the report.
+          for path,sha in receipt["tested_blobs"].items():
+              actual=subprocess.check_output(["git","hash-object","--",path],text=True).strip()
+              assert actual == sha, "Tested input changed"
+          assert len(receipt["tested_blobs"]) == 1375, "Missing test inputs"
+          def scoped(path):
+              return (re.match(r"^(app|diagnostics|reminderdata|ci|gradle|Исходники)/",path) is not None
+                  or path in {"build.gradle.kts","settings.gradle.kts","gradle.properties","gradlew","gradlew.bat","LICENSE","LICENSE.md","ПОВЕДЕНИЕ_НЕЗАБУДКИ.md",
+                  "docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle",
+                  "docs/feedback-0.1.31/device-round-20261223/system-male-voice/LICENSE_DELTA.json","downloads/Nezabudka-0.1.31.apk",
+                  "docs/feedback-0.1.30/fix-package-20261222/package/APK.json","docs/feedback-0.1.31/implementation/package/APK.json"})
+          actual={}
+          for row in subprocess.check_output(["git","ls-tree","-r","-z","HEAD"]).split(b"\0"):
+              if not row: continue
+              meta,path=row.decode("utf-8").split("\t",1)
+              mode,typ,sha=meta.split()
+              if typ=="blob" and scoped(path): actual[path]=sha
+          assert actual==receipt["tested_blobs"], "Tested path set or blobs changed"
+          assert receipt["lock_git_blob"]==subprocess.check_output(["git","hash-object","--","THIRD_PARTY_LOCK.json"],text=True).strip()
+          assert receipt["verification_artifact"]==17706837245
+          assert receipt["verification_artifact_sha256"]=="63f59422785aec5819c9f720d936d3063b5fb3f9808ef68ce2eb6114600d8c91"
+          assert receipt["lock_sha256"]=="a532629627d6deae161666ef557a41850eec2190d2f70bc14df1d1035d647247"
+          assert receipt["lock_git_blob"]=="4e92ea0963914e4c275b801a417a2541f3161324"
+          assert receipt["source_fingerprint"]==pathlib.Path(os.environ["RUNNER_TEMP"],"v7-reports","source-fingerprint.txt").read_text().strip()=="3eea3b8dbb02030c6a2f36471cbdbda2b7f21054e71e29694430271978a4928c"
+          assert receipt["visual_mode"]=="RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE"
+          assert receipt["physical_acceptance"] == "NOT_RUN"
+          assert receipt["test_apk"] is True
+          assert receipt["composition_sha256"]=="8387d3c2a47848fc34f6f26b6e8be3278597ad751ae6b91a4d32aa6fea9a19b8"
+          PY
+            python3 ci/v7_verify_test_apk_031.py --plan docs/feedback-0.1.31/device-round-20261223/system-male-voice/LICENSE_DELTA.json --latest-receipt docs/feedback-0.1.31/implementation/package/APK.json --build-tools "$ANDROID_HOME/build-tools/36.0.0" --out "$RUNNER_TEMP/v7-reports/prior"
+            git diff --quiet HEAD -- .
+          ) >"$RUNNER_TEMP/v7-reports/package-preconditions.log" 2>&1 || { echo "Package preconditions blocked; no APK."; exit 1; }
+          echo "Approval receipt and original signed package verified."
+      - name: Verify installed license lock with actual runtime inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Actual runtime inventory blocked; no APK."; exit 1; }
+          python3 ci/assistant_release_gate.py "$RUNNER_TEMP/v7-reports/runtime.json" --build-id "0.1.31-prepackage" --report "$RUNNER_TEMP/v7-reports/license-prepackage.md" >"$RUNNER_TEMP/v7-reports/license-prepackage.log" 2>&1 || { echo "NZ-LIC-001 blocked; no APK."; exit 1; }
           git diff --quiet HEAD -- .
-          echo "Exact license candidate passed existing validator; no APK."
-      - name: Full original regression in three modules
-        id: full
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/current-ru-light-captures"
-          export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
-          export NEZ_UI_THEME=light
-          export NEZ_UI_LANGUAGE=ru
-          mkdir -p "$NEZ_V7_CAPTURE_DIR" "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
-          set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          rc=$?
-          set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
-            fi
-          done
-          printf '%s\n' 'RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE' >"$RUNNER_TEMP/v7-reports/visual-mode.txt"
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc" >"$RUNNER_TEMP/v7-reports/full-summary.log" 2>&1 || { echo "Full regression blocked; encrypted evidence retained."; exit 1; }
-          echo "Full regression passed in record mode; visual acceptance remains separate."
-      - name: Lint three modules without APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint blocked; encrypted evidence retained."; exit 1; }
-          echo "Lint passed."
-      - name: Verify frozen checkout and no APK
+          # Reconstruct original legal texts from the exact pinned, validated notice inventory.
+          python3 - <<'PY' >"$RUNNER_TEMP/v7-reports/notice-recheck.log" 2>&1
+          import json,hashlib,pathlib,os
+          root=pathlib.Path.cwd()
+          lock=json.loads((root/"THIRD_PARTY_LOCK.json").read_text())
+          records=lock["components"]+lock["models"]+lock.get("source_adaptations",[])+[r for r in lock["resources"] if r.get("origin")=="third-party-font"]
+          notices={}
+          for record in records:
+              for n in record.get("license_files",[]):
+                  p=n["path"]; sha=n["sha256"]
+                  assert p not in notices or notices[p]==sha
+                  notices[p]=sha
+          assert len(notices)==85
+          parts=[b"Nezabudka 0.1.31 - original third-party licenses and notices\n"]
+          for p,sha in sorted(notices.items()):
+              raw=(root/p).read_bytes()
+              assert hashlib.sha256(raw).hexdigest()==sha
+              parts.extend([("\n\n===== "+p+" | SHA-256 "+sha+" =====\n").encode("utf-8"),raw,b"\n"])
+          combined=b"".join(parts)
+          inventory=(json.dumps(notices,ensure_ascii=False,indent=2)+"\n").encode("utf-8")
+          assert hashlib.sha256(combined).hexdigest()=="f2d58791fa7bd705afd5d6f0f869606355711cf29b92ea14b0fda04e704be3e2"
+          assert hashlib.sha256(inventory).hexdigest()=="3103c0bd6ab566f5a02ece202fd0637a03a9f2570f4ce717ca0b95d2511200b5"
+          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
+          (out/"Nezabudka-0.1.31-licenses.txt").write_bytes(combined)
+          (out/"notice-inventory.json").write_bytes(inventory)
+          print("85 original notices verified against the full regression candidate")
+          PY
+          echo "Actual runtime license graph and original notices passed."
+      - name: Assemble single authorized test APK
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --quiet HEAD -- .
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:assembleDebug >"$RUNNER_TEMP/v7-reports/assemble.log" 2>&1 || { echo "Assembly blocked; encrypted evidence retained."; exit 1; }
+          # Gradle's unchanged license gate writes its generated tracked report.
+          # Archive it, then restore ONLY that report. Never hide another source change.
+          cp LICENSE_GATE_RESULT.md "$RUNNER_TEMP/v7-reports/license-gradle-prebuild.md"
+          git diff --quiet HEAD -- . ':!LICENSE_GATE_RESULT.md'
+          git restore --source=HEAD -- LICENSE_GATE_RESULT.md
+          git diff --quiet HEAD -- .
+          echo "Single assembly completed; independent verification follows."
+      - name: Verify signed APK and actual whole-package licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          python3 ci/v7_verify_test_apk_031.py --plan docs/feedback-0.1.31/device-round-20261223/system-male-voice/LICENSE_DELTA.json --latest-receipt docs/feedback-0.1.31/implementation/package/APK.json --build-tools "$ANDROID_HOME/build-tools/36.0.0" --out "$RUNNER_TEMP/v7-reports/package" --apk "$apk" --inventory build/assistant-gate/runtime.json >"$RUNNER_TEMP/v7-reports/package-verify.log" 2>&1 || { echo "Whole-package verification blocked; do not deliver APK."; exit 1; }
+          python3 ci/assistant_release_gate.py build/assistant-gate/runtime.json --apk "$apk" --build-id "0.1.31-postpackage" --report "$RUNNER_TEMP/v7-reports/license-postpackage.md" >"$RUNNER_TEMP/v7-reports/license-postpackage.log" 2>&1
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
           cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
           git diff --quiet HEAD -- .
-          test -z "$(find app/build diagnostics/build reminderdata/build -type f -name '*.apk' -print -quit)"
-          echo "Frozen source verified; no APK generated."
+          cp "$apk" "$RUNNER_TEMP/v7-reports/Nezabudka-0.1.31.apk"
+          echo "Verified test APK retained in encrypted report only."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -448,7 +512,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback031-encrypted-evidence
+          name: feedback031-system-voice-encrypted-test-apk
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
