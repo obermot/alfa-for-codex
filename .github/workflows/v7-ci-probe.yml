@@ -1,4 +1,4 @@
-name: 031 final candidate full regression
+name: 031 focused voice dictionary and dialogue verification
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 37f06b0741abd568dd90561308e8eed6085181a5
+      SOURCE_SHA: 48189f02cc4f2a46501e872c9d9cf21023028d17
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -249,7 +249,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 37f06b0741abd568dd90561308e8eed6085181a5
+          ref: 48189f02cc4f2a46501e872c9d9cf21023028d17
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -355,45 +355,31 @@ jobs:
           }
           GRADLE
           echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
-      - name: Revalidate exact license composition without packaging
+      - name: Targeted voice and dialogue regression without APK
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory blocked; encrypted report retained."; exit 1; }
-          python3 ci/v7_test_apk_df_preflight.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact license composition blocked; encrypted evidence retained."; exit 1; }
-          git diff --quiet HEAD -- .
-          echo "Exact license candidate passed existing validator; no APK."
-      - name: Full original regression in three modules
-        id: full
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/current-ru-light-captures"
-          export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
-          export NEZ_UI_THEME=light
-          export NEZ_UI_LANGUAGE=ru
-          mkdir -p "$NEZ_V7_CAPTURE_DIR" "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests '*FinalTriggerLexiconTest' --tests '*FinalAssistant*Test' --tests '*FinalVoice*Test' --tests '*FinalHumanSpeechCorpusTest' --tests '*FinalUkEn*Test' --tests '*FinalSpeechReviewUiTest' --tests '*FinalDiagnosticNavigationVoiceTest' --tests '*FinalSettingsContextVoiceUiTest' --tests '*FinalAlarmSpeechStartTest' --tests '*FinalAlarmVoiceCloseTest' --tests '*FinalMemoVoiceQueryTest' -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/voice-scoped.log" 2>&1
           rc=$?
           set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
-            fi
-          done
-          printf '%s\n' 'RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE' >"$RUNNER_TEMP/v7-reports/visual-mode.txt"
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc" >"$RUNNER_TEMP/v7-reports/full-summary.log" 2>&1 || { echo "Full regression blocked; encrypted evidence retained."; exit 1; }
-          echo "Full regression passed in record mode; visual acceptance remains separate."
-      - name: Lint three modules without APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint blocked; encrypted evidence retained."; exit 1; }
-          echo "Lint passed."
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/voice-app"
+          fi
+          python3 - "$rc" <<'PY'
+          import os,sys,xml.etree.ElementTree as E
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"v7-reports"
+          suites=[E.parse(p).getroot() for p in (root/"voice-app").glob("TEST-*.xml")]
+          counts={k:sum(int(s.get(k,"0")) for s in suites) for k in ("tests","failures","errors","skipped")}
+          required={"canonicalRepliesAreAvailableToRussianRecognizerWithoutLosingLegacyOrUnknown","extendedRepliesRemainBoundToTheCurrentQuestion","extendedRepeatDoesNotRenewConfirmationOrExecuteDeletion"}
+          observed={c.get("name") for s in suites for c in s.findall("testcase")}
+          (root/"voice-summary.txt").write_text(str(counts)+"\nrequired_present="+str(required<=observed)+"\ngradle_exit="+sys.argv[1]+"\n")
+          if int(sys.argv[1]) or not counts["tests"] or counts["failures"] or counts["errors"] or counts["skipped"] or not required<=observed:
+              raise SystemExit("Targeted verification blocked; encrypted evidence retained")
+          PY
+          echo "Targeted voice tests passed; live ASR not established."
       - name: Verify frozen checkout and no APK
         shell: bash
         run: |
