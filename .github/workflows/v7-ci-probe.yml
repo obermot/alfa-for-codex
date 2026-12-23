@@ -184,6 +184,67 @@ jobs:
         with:
           path: ${{ runner.temp }}/public-robolectric
           key: public-robolectric-28-35-i7-sha256-v1
+      - name: Restore exact public Robolectric native runtime
+        id: nativecache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/public-native-maven
+          key: public-robolectric-native-1.0.16-sha256-v1
+      - name: Verify exact native runtime and POM before private checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import hashlib, os, re, shutil, urllib.request
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"public-native-maven"
+          rel="org/robolectric/nativeruntime-dist-compat/1.0.16/"
+          dest=root/rel
+          dest.mkdir(parents=True,exist_ok=True)
+          report=Path(os.environ["RUNNER_TEMP"])/"v7-reports"/"robolectric-native-cache.txt"
+          central="https://repo.maven.apache.org/maven2/"
+          mirror="https://maven-central.storage-download.googleapis.com/maven2/"
+          def digest(p):
+              with p.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
+          for ext in ("pom","jar"):
+              name="nativeruntime-dist-compat-1.0.16."+ext
+              checks={}
+              for source in (central,mirror):
+                  try:
+                      with urllib.request.urlopen(source+rel+name+".sha256",timeout=25) as response:
+                          value=response.read(512).decode("ascii").strip().split()
+                      if value and re.fullmatch(r"[0-9a-fA-F]{64}",value[0]): checks[source]=value[0].lower()
+                  except (OSError,ValueError,UnicodeError): pass
+              if not checks or len(set(checks.values()))!=1: raise RuntimeError("native upstream checksum unavailable or conflicting")
+              expected=next(iter(checks.values()))
+              file=dest/name
+              if file.is_symlink() or (file.exists() and not file.is_file()): raise RuntimeError("unsafe cache entry")
+              reused=file.exists()
+              if not reused:
+                  tmp=dest/(name+".partial")
+                  for source in (mirror,central):
+                      if not any(other!=source for other in checks): continue
+                      try:
+                          with urllib.request.urlopen(source+rel+name,timeout=90) as response,tmp.open("xb") as out:
+                              shutil.copyfileobj(response,out)
+                      except OSError:
+                          tmp.unlink(missing_ok=True)
+                          continue
+                      if digest(tmp)!=expected: raise RuntimeError("native download checksum mismatch")
+                      tmp.rename(file)
+                      break
+              if not file.is_file() or digest(file)!=expected: raise RuntimeError("native artifact unavailable or invalid")
+              with report.open("a") as out: out.write(f"{name} {expected} {'REUSED' if reused else 'FETCHED'}\n")
+          allowed={rel+"nativeruntime-dist-compat-1.0.16."+ext for ext in ("pom","jar")}
+          if any(p.is_symlink() for p in root.rglob("*")) or {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}!=allowed: raise RuntimeError("unexpected native cache content")
+          PY
+      - name: Save verified public native runtime
+        if: steps.nativecache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/public-native-maven
+          key: public-robolectric-native-1.0.16-sha256-v1
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
@@ -265,6 +326,19 @@ jobs:
               settings.pluginManagement.resolutionStrategy.eachPlugin {
                   if (requested.id.id == 'com.google.devtools.ksp' && requested.version == '2.2.20-2.0.3') {
                       useModule('com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.20-2.0.3')
+                  }
+              }
+          }
+          gradle.settingsEvaluated { settings ->
+              settings.dependencyResolutionManagement.repositories {
+                  exclusiveContent {
+                      forRepository {
+                          maven {
+                              name = 'RobolectricNativeCentralMirror'
+                              url = uri(new File(System.getenv('RUNNER_TEMP'), 'public-native-maven'))
+                          }
+                      }
+                      filter { includeVersion('org.robolectric', 'nativeruntime-dist-compat', '1.0.16') }
                   }
               }
           }
