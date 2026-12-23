@@ -77,7 +77,7 @@ jobs:
                       require(len(path.parts)==7,"Unexpected Maven cache path")
                       _,_,group,artifact,version,sha1,name=path.parts
                       require(all(re.fullmatch(r"[a-zA-Z0-9._-]+",part) for part in (group,artifact,version,name)),"Invalid Maven coordinate")
-                      require(hashlib.sha1(data).hexdigest()==sha1,"Maven cache address mismatch")
+                      require(re.fullmatch(r"[0-9a-f]{1,40}",sha1) and hashlib.sha1(data).hexdigest()==sha1.zfill(40),"Maven cache address mismatch")
                       rel="/".join([group.replace(".","/"),artifact,version,name])
                       require(rel not in maven,"Duplicate Maven coordinate")
                       maven[rel]=digest(data)
