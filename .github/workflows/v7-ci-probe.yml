@@ -7,6 +7,7 @@ on:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: feedback-031-isolated-verification
   cancel-in-progress: false
@@ -17,6 +18,103 @@ jobs:
     env:
       SOURCE_SHA: a750a051066b9421399c5ab9df6302f5d291826a
     steps:
+      - name: Restore pinned public dependency seed
+        id: publicseed
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '17591536841'
+          run-id: '51162031439'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/v7-public-seed
+          merge-multiple: true
+      - name: Independently verify public seed before private checkout
+        shell: bash
+        env:
+          SEED_DOWNLOAD: ${{ steps.publicseed.outcome }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/v7-reports"
+          if [ "$SEED_DOWNLOAD" != success ]; then
+            printf '%s\n' 'CACHE_NOT_USED: pinned artifact unavailable; ordinary Gradle resolution.' >"$RUNNER_TEMP/v7-reports/public-cache-verification.txt"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import concurrent.futures, hashlib, os, re, tarfile, urllib.request
+          from pathlib import Path, PurePosixPath
+          temp=Path(os.environ["RUNNER_TEMP"])
+          seed=temp/"v7-public-seed"
+          report=temp/"v7-reports/public-cache-verification.txt"
+          def digest(data): return hashlib.sha256(data).hexdigest()
+          package={
+              "modules-2.tar.gz":"11fbeab9dfb5db928d51e6acc2a624ef9e44027d08691affec479e203524c74a",
+              "seed-manifest.sha256":"8cb8d726b916a284b9bee8ba8c5af34684334b45e94f6fe13900d79088eca6de",
+              "verification-metadata.xml":"d21bf7f4cae20ef248a20c78b991b9e425c4eb57f8e7ae718afc925b757cb4a5"}
+          def require(condition, message):
+              if not condition: raise RuntimeError(message)
+          for name, sha in package.items():
+              require(digest((seed/name).read_bytes())==sha,"Pinned seed package integrity mismatch: "+name)
+          manifest={}
+          for line in (seed/"seed-manifest.sha256").read_text().splitlines():
+              sha, path=line.split("  ",1)
+              require(re.fullmatch(r"[a-f0-9]{64}",sha) and path not in manifest,"Invalid manifest")
+              manifest[path]=sha
+          files={}
+          maven={}
+          with tarfile.open(seed/"modules-2.tar.gz","r:gz") as tar:
+              seen=set()
+              for member in tar.getmembers():
+                  path=PurePosixPath(member.name)
+                  require(path.parts and path.parts[0]=="modules-2" and not path.is_absolute() and ".." not in path.parts and (member.isfile() or member.isdir()),"Unsafe cache member")
+                  require(str(path) not in seen,"Duplicate cache member")
+                  seen.add(str(path))
+                  if not member.isfile(): continue
+                  data=tar.extractfile(member).read()
+                  require(str(path) in manifest and digest(data)==manifest[str(path)],"Seed member hash mismatch")
+                  files[str(path)]=data
+                  if len(path.parts)>1 and path.parts[1]=="files-2.1":
+                      require(len(path.parts)==7,"Unexpected Maven cache path")
+                      _,_,group,artifact,version,sha1,name=path.parts
+                      require(all(re.fullmatch(r"[a-zA-Z0-9._-]+",part) for part in (group,artifact,version,name)),"Invalid Maven coordinate")
+                      require(hashlib.sha1(data).hexdigest()==sha1,"Maven cache address mismatch")
+                      rel="/".join([group.replace(".","/"),artifact,version,name])
+                      require(rel not in maven,"Duplicate Maven coordinate")
+                      maven[rel]=digest(data)
+              require(set(files)==set(manifest) and len(maven)==14,"Incomplete or unexpected seed scope")
+              require(maven.get("com/google/devtools/ksp/symbol-processing-gradle-plugin/2.2.20-2.0.3/symbol-processing-gradle-plugin-2.2.20-2.0.3.pom")=="01ee51f4999287f01faf38c80d81f9968462f77f8770c7faaec916784386cbf3","POM does not match prior private evidence")
+              roots=("https://maven-central.storage-download.googleapis.com/maven2/","https://repo.maven.apache.org/maven2/")
+              def verify(item):
+                  rel, expected=item
+                  for root in roots:
+                      try:
+                          with urllib.request.urlopen(root+rel+".sha256", timeout=12) as response:
+                              value=response.read(512).decode("ascii").strip().split()
+                          if not value or not re.fullmatch(r"[a-fA-F0-9]{64}",value[0]): continue
+                          if value[0].lower()!=expected:
+                              return ("MISMATCH",rel,root)
+                          return ("MATCH",rel,root)
+                      except (OSError, ValueError, UnicodeError): continue
+                  return ("UNAVAILABLE",rel,"no independently obtained SHA256")
+              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                  results=list(pool.map(verify,sorted(maven.items())))
+              report.write_text("\n".join(" ".join(x) for x in results)+"\n")
+              require(not any(x[0]=="MISMATCH" for x in results),"Independent checksum mismatch: seed rejected")
+              if not all(x[0]=="MATCH" for x in results):
+                  with report.open("a") as out: out.write("CACHE_NOT_USED: independent provenance incomplete; ordinary Gradle resolution.\n")
+                  print("Public seed not admitted; ordinary pinned Gradle resolution.")
+              else:
+                  root=temp/"v7-public-ro"
+                  root.mkdir()
+                  tar.extractall(root,filter="data")
+                  for f in root.rglob("*"):
+                      if f.is_file(): f.chmod(0o444)
+                  for d in sorted((p for p in root.rglob("*") if p.is_dir()),key=lambda p:len(p.parts),reverse=True): d.chmod(0o555)
+                  root.chmod(0o555)
+                  with open(os.environ["GITHUB_ENV"],"a") as env: env.write("GRADLE_RO_DEP_CACHE="+str(root)+"\n")
+                  with report.open("a") as out: out.write("CACHE_ADMITTED: 14/14 independent SHA256 matches; read-only seed. Full Android resolution still unproven.\n")
+                  print("Pinned public seed admitted read-only.")
+          PY
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
@@ -85,16 +183,14 @@ jobs:
             python3 ci/generate_trigger_data.py --check
           ) >"$RUNNER_TEMP/v7-reports/derived-reference-check.log" 2>&1 || { echo "Derived reference check failed; encrypted report retained."; exit 1; }
           echo "Derived diagnostic reference and trigger dictionary verified."
-      - name: Resolve the unchanged pinned KSP implementation
+      - name: Configure the unchanged pinned KSP implementation
         id: ksp
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          # Previous run failed resolving the marker, not product code. Use its exact
-          # official implementation coordinate, not another version or a new repository.
-          url=https://repo.maven.apache.org/maven2/com/google/devtools/ksp/symbol-processing-gradle-plugin/2.2.20-2.0.3/symbol-processing-gradle-plugin-2.2.20-2.0.3.pom
-          curl --fail --silent --show-error --connect-timeout 15 --max-time 60 --retry 5 --retry-delay 20 --retry-max-time 240 "$url" -o "$RUNNER_TEMP/v7-reports/ksp-pinned-implementation.pom" 2>"$RUNNER_TEMP/v7-reports/ksp-probe.log" || { echo "Pinned KSP implementation unavailable from Maven Central; no substitution."; exit 1; }
+          # Resolve the exact implementation once via Gradle, using original repositories.
+          # No redundant mandatory online POM probe; cache is admitted independently above.
           cat >"$RUNNER_TEMP/v7-ksp.init.gradle" <<'GRADLE'
           gradle.beforeSettings { settings ->
               settings.pluginManagement.resolutionStrategy.eachPlugin {
@@ -104,7 +200,7 @@ jobs:
               }
           }
           GRADLE
-          echo "Pinned KSP implementation POM available; plugin version unchanged."
+          echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
       - name: Run scoped Android regression without packaging
         id: regression
         shell: bash
