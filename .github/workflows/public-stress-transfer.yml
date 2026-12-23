@@ -1,0 +1,37 @@
+name: Public MIT accentor acquisition
+on:
+  push:
+    branches: [research/public-tts-model-transfer-20261223]
+    paths: ['.github/workflows/public-stress-transfer.yml']
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Download one exact wheel, no installation or execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/stress-public"
+          cd "$RUNNER_TEMP/stress-public"
+          python3 -m pip download --index-url https://pypi.org/simple --no-deps --only-binary=:all: --timeout 15 --retries 0 silero-stress==1.5
+          echo '408e333e67ebb407be656f32e8d5c46ad811c2598ebdbaed0e627ee980579e4a  silero_stress-1.5-py3-none-any.whl' | sha256sum -c
+          python3 - <<'PY'
+          import zipfile
+          p='silero_stress-1.5-py3-none-any.whl'
+          with zipfile.ZipFile(p) as z:
+              assert len(z.infolist()) < 1000
+              assert sum(x.file_size for x in z.infolist()) < 250_000_000
+              assert all(not x.filename.startswith('/') and '..' not in x.filename.split('/') for x in z.infolist())
+              assert z.testzip() is None
+          PY
+      - name: Transfer only public wheel bytes
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-silero-stress-1-5
+          path: ${{ runner.temp }}/stress-public/silero_stress-1.5-py3-none-any.whl
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
