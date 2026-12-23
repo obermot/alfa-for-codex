@@ -1,0 +1,9 @@
+<resources>
+    <item type="id" name="root"/>
+    <item type="id" name="normal"/>
+    <item type="id" name="disabled"/>
+    <item type="id" name="duplicate_a"/>
+    <item type="id" name="duplicate_b"/>
+    <item type="id" name="hidden"/>
+    <item type="id" name="removed"/>
+</resources>

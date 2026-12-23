@@ -1,0 +1,53 @@
+name: Android observer - isolated synthetic pilot
+on:
+  push:
+    branches: [research/android-observer-live-20261223]
+    paths:
+      - '.github/workflows/android-observer-live.yml'
+      - 'observer-pilot/**'
+permissions:
+  contents: read
+concurrency:
+  group: android-observer-live-20261223
+  cancel-in-progress: false
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Preflight existing SDK and acceleration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          test -d "${ANDROID_HOME}/platforms"
+          test -x "${ANDROID_HOME}/platform-tools/adb"
+          ls "${ANDROID_HOME}/platforms"
+          ls "${ANDROID_HOME}/build-tools"
+          ls "${ANDROID_HOME}/system-images/android-35/google_apis/x86_64" || echo "Exact emulator image not preinstalled; emulator action may provision it"
+          java -version
+          python3 --version
+      - name: Build isolated fixture using existing SDK (no Gradle)
+        run: bash observer-pilot/build.sh
+      - name: Capture fixture on Android
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          script: python3 observer-pilot/capture.py
+      - name: Save synthetic fixture observations only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-observer-synthetic-evidence
+          path: observer-pilot/evidence/
+          if-no-files-found: warn
+          retention-days: 7
