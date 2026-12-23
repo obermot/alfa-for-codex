@@ -1,4 +1,4 @@
-name: 031 device corrections scoped verification
+name: 031 local notices and temporal regression
 on:
   push:
     branches:
@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      SOURCE_SHA: e7d6360b605a94bb7326153ea52e22fbf2437d5e
+      SOURCE_SHA: f21f99bcf5da0c298850de3bd5c3b9d983035d43
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: e7d6360b605a94bb7326153ea52e22fbf2437d5e
+          ref: f21f99bcf5da0c298850de3bd5c3b9d983035d43
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -85,38 +85,6 @@ jobs:
             python3 ci/generate_trigger_data.py --check
           ) >"$RUNNER_TEMP/v7-reports/derived-reference-check.log" 2>&1 || { echo "Derived reference check failed; encrypted report retained."; exit 1; }
           echo "Derived diagnostic reference and trigger dictionary verified."
-      - name: Extract selected master geometry into encrypted evidence
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          "$RUNNER_TEMP/v7-py/bin/python" - <<'PY' >"$RUNNER_TEMP/v7-reports/master-vectors.log" 2>&1
-          import fitz,hashlib,json,os,pathlib
-          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          targets={"164a8188a7109bd73e99da09791ca5d3c6e38a79203642c97a0b719921cf55df":"light","db7add6a77ef69cfc7d41428198a4f3bc6960f490b15937f87aea9067a0d3a3a":"dark"}
-          found={}
-          def coordinates(x):
-              if isinstance(x,(fitz.Point,fitz.Rect,fitz.Quad)): return list(x)
-              if isinstance(x,(tuple,list)): return [coordinates(i) for i in x]
-              if isinstance(x,dict): return {k:coordinates(v) for k,v in x.items()}
-              return x
-          for f in pathlib.Path(".").rglob("*.pdf"):
-              sha=hashlib.sha256(f.read_bytes()).hexdigest()
-              if sha not in targets or targets[sha] in found: continue
-              theme=targets[sha];doc=fitz.open(f);assert len(doc)==93
-              found[theme]={}
-              for n in (67,68,69,90):
-                  page=doc[n-1];scale=1080/page.rect.width
-                  selected=[]
-                  for d in page.get_drawings():
-                      r=d["rect"];x0,y0,x1,y1=(v*scale for v in r)
-                      if (n==69 and 780<=x0<=970 and 735<=y0<=835 and x1<=1000 and y1<=855) or (n==90 and 300<=x0<=420 and 1260<=y0<=1400 and x1<=440 and y1<=1420) or (n in (67,68) and 800<=x0<=970 and x1<=1010 and x1-x0<=110 and y1-y0<=110):
-                          selected.append({"sourceBounds":[x0,y0,x1,y1],"scale":scale,"drawing":coordinates(d)})
-                  found[theme][str(n)]=selected
-              doc.close()
-          assert set(found)=={"light","dark"}, "exact masters not located"
-          (out/"selected-master-vectors.json").write_text(json.dumps(found,ensure_ascii=False,indent=2))
-          PY
       - name: Resolve the unchanged pinned KSP implementation
         id: ksp
         shell: bash
@@ -143,7 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          classes=(TemporalParserTest FinalVoiceCommandRouterTest FinalAssistantDialogTest FinalAssistantScenarioTest FinalAssistantCoreIntegrationTest FinalCalendarCorelScreenContractTest FinalClockRuntimeUiTest FinalDiagnosticScreensTest FinalDiagnosticScreenBindingTest DiagnosticScreenDataTest FinalOwner031UiTest FinalPdfGeometryRegressionTest)
+          classes=(TemporalParserTest FinalVoiceCommandRouterTest FinalVoiceTemporalBoundaryTest FinalUkEnVoiceGrammarTest FinalVoiceLifecycleTest FinalAssistantScenarioTest FinalDiagnosticScreensTest FinalDiagnosticScreenBindingTest DiagnosticScreenDataTest FinalDiagnosticReportUiTest FinalDiagnosticNormativeReferenceTest)
           filters=()
           for cls in "${classes[@]}"; do filters+=(--tests "com.nezabudka.testharness.$cls"); done
           set +e
@@ -166,7 +134,7 @@ jobs:
               root=ET.parse(file).getroot()
               rows[root.get("name","").split(".")[-1]]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
           (p/"targeted-summary.json").write_text(json.dumps(rows,indent=2))
-          expected={"TemporalParserTest","FinalVoiceCommandRouterTest","FinalAssistantDialogTest","FinalAssistantScenarioTest","FinalAssistantCoreIntegrationTest","FinalCalendarCorelScreenContractTest","FinalClockRuntimeUiTest","FinalDiagnosticScreensTest","FinalDiagnosticScreenBindingTest","DiagnosticScreenDataTest","FinalOwner031UiTest","FinalPdfGeometryRegressionTest"}
+          expected={"TemporalParserTest","FinalVoiceCommandRouterTest","FinalVoiceTemporalBoundaryTest","FinalUkEnVoiceGrammarTest","FinalVoiceLifecycleTest","FinalAssistantScenarioTest","FinalDiagnosticScreensTest","FinalDiagnosticScreenBindingTest","DiagnosticScreenDataTest","FinalDiagnosticReportUiTest","FinalDiagnosticNormativeReferenceTest"}
           assert set(rows)==expected, "Missing requested test classes"
           assert all(r["tests"]>0 and r["failures"]==r["errors"]==r["skipped"]==0 for r in rows.values())
           PY
