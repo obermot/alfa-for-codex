@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 953aa9ff5474b204f43e3662dea8f0b9c25f05e6
+      SOURCE_SHA: a750a051066b9421399c5ab9df6302f5d291826a
     steps:
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 953aa9ff5474b204f43e3662dea8f0b9c25f05e6
+          ref: a750a051066b9421399c5ab9df6302f5d291826a
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -111,7 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          classes=(FinalVoiceLifecycleTest FinalAssistantCoreIntegrationTest FinalAssistantDialogTest FinalVoiceIntentIntegrationTest FinalClockRuntimeUiTest FinalFeedback12UiTest FinalDiagnosticScreensTest FinalDiagnosticScreenBindingTest)
+          classes=(FinalOwner030DialogTest FinalDiagnosticV7UiTest FinalAssistantCoreIntegrationTest FinalAssistantDialogTest FinalDiagnosticScreensTest)
           filters=()
           for cls in "${classes[@]}"; do filters+=(--tests "com.nezabudka.testharness.$cls"); done
           set +e
@@ -133,7 +133,7 @@ jobs:
               root=ET.parse(file).getroot()
               rows[root.get("name","").split(".")[-1]]={k:int(root.get(k,0)) for k in ("tests","failures","errors","skipped")}
           (p/"targeted-summary.json").write_text(json.dumps(rows,indent=2))
-          expected={"FinalVoiceLifecycleTest","FinalAssistantCoreIntegrationTest","FinalAssistantDialogTest","FinalVoiceIntentIntegrationTest","FinalClockRuntimeUiTest","FinalFeedback12UiTest","FinalDiagnosticScreensTest","FinalDiagnosticScreenBindingTest"}
+          expected={"FinalOwner030DialogTest","FinalDiagnosticV7UiTest","FinalAssistantCoreIntegrationTest","FinalAssistantDialogTest","FinalDiagnosticScreensTest"}
           assert set(rows)==expected, "Missing requested test classes"
           assert all(r["tests"]>0 and r["failures"]==r["errors"]==r["skipped"]==0 for r in rows.values())
           PY
