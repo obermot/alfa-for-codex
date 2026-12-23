@@ -1,4 +1,4 @@
-name: 031 final built-in debug recorder prepackage gate
+name: 031 combined local system male voice and recorder acceptance
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 405f3b4da79329178505104b3e18f9165b0d70ec
+      SOURCE_SHA: e4c1ef807c6d69098fa3f7dd4724867bd520d800
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -249,7 +249,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 405f3b4da79329178505104b3e18f9165b0d70ec
+          ref: e4c1ef807c6d69098fa3f7dd4724867bd520d800
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -361,7 +361,7 @@ jobs:
           set -euo pipefail
           umask 077
           gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory blocked; encrypted report retained."; exit 1; }
-          python3 ci/v7_test_apk_debug_preflight.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact license composition blocked; encrypted evidence retained."; exit 1; }
+          python3 ci/v7_test_apk_system_voice_preflight.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact license composition blocked; encrypted evidence retained."; exit 1; }
           git diff --quiet HEAD -- .
           echo "Exact license candidate passed existing validator; no APK."
       - name: Full original regression in three modules
