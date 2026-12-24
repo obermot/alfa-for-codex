@@ -1,4 +1,4 @@
-name: Public ASR comparison pilot
+name: Public ASR-02 paired VAD comparison
 on:
   push:
     branches: [research/asr-public-pilot-20261224]
@@ -32,24 +32,24 @@ jobs:
           tar -xzf research/asr-public-pilot/asr-pilot.tar.gz -C pilot
           cp research/asr-public-pilot/{download_policy.py,test_download_policy.py} pilot/
           cp research/asr-public-pilot/{corpus_preflight.py,test_corpus_preflight.py} pilot/
+          cp research/asr-public-pilot/{vad_pilot.py,test_vad_pilot.py} pilot/
           cd pilot
+          echo '697f685931ec636d86ed50e6a2476bb0b93320f5618a2b5517c291799cefab8e  vad_pilot.py' | sha256sum -c
+          echo 'b2f96b0ca6449e741a40cf567d349fdfcc47abd7697269b3db3c3bf0ee23ec83  test_vad_pilot.py' | sha256sum -c
           echo 'dd9000020ad9f7567e0917bea0edd076f1acdb775405f30405beb8e4a1e18fa6  corpus_preflight.py' | sha256sum -c
           echo '61d9e659a75ce58054eae5198216d393a97bd9141fc815a44895026d18d19063  test_corpus_preflight.py' | sha256sum -c
           echo 'cee12bc94ab4123394efcb10a34afcca018805dce8e458b56342a4c8bfa54864  download_policy.py' | sha256sum -c
           echo 'ae7b6650c538827898d43b5bdf7c237fb7b54661810baab0f92857c2cf9018a5  test_download_policy.py' | sha256sum -c
           echo 'e68bfdf9b2a3b36cbf548035295fac6864a14f20135fc4bdb3da380374fa325b  pilot.py' | sha256sum -c
           echo 'c67af5c31760bd2f295149adebac1bc262a8cc0a98ce3e1b79159b2712ac153d  test_pilot.py' | sha256sum -c
-          python3 -m unittest -v test_pilot test_download_policy test_corpus_preflight 2>&1 | tee ../report/tests.txt
+          python3 -m unittest -v test_pilot test_download_policy test_corpus_preflight test_vad_pilot 2>&1 | tee ../report/tests.txt
       - name: Verify corpus and model inputs before compiling
         shell: bash
-        run: python3 pilot/corpus_preflight.py --prepare
-      - name: Build pinned CPU whisper and install host Vosk
+        run: python3 pilot/vad_pilot.py --prepare
+      - name: Build pinned CPU whisper
         shell: bash
         run: |
           command -v ffmpeg
-          python3 -m venv .venv
-          .venv/bin/pip install vosk==0.3.45
-          .venv/bin/pip freeze > report/pip-freeze.txt
           git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp.git whisper
           test "$(git -C whisper rev-parse HEAD)" = 96ec4d9823e9d0211944172da35f9f29134af990
           cmake -S whisper -B whisper/build -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DGGML_NATIVE=OFF -DGGML_CUDA=OFF -DCMAKE_BUILD_TYPE=Release
@@ -57,15 +57,15 @@ jobs:
           test -x whisper/build/bin/whisper-cli
           lscpu > report/cpu.txt
           ffmpeg -version > report/ffmpeg.txt
-      - name: Public FLEURS test subset and negative audio
+      - name: Paired Base versus Base plus Silero VAD
         shell: bash
         run: |
-          .venv/bin/python pilot/corpus_preflight.py whisper/build/bin/whisper-cli
+          python3 pilot/vad_pilot.py whisper/build/bin/whisper-cli
       - name: Save only public result metadata
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: public-asr-pilot-report
+          name: public-asr02-vad-report
           path: report/
           if-no-files-found: warn
           retention-days: 14
