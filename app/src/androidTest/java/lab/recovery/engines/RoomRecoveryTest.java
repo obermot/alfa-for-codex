@@ -136,6 +136,23 @@ public class RoomRecoveryTest {
             }
         }
         catch(Exception|AssertionError e){error+=" "+e.getClass().getSimpleName();}
+        // Version metadata can be repaired ONLY if an independent trusted fixture proves
+        // all other fields exactly match. Never derive the expected version from a damaged header.
+        boolean normalized=false;
+        try{
+            List<String> actual=snapshot(candidate);
+            List<String> expectedRest=new ArrayList<>(expected), actualRest=new ArrayList<>(actual);
+            expectedRest.removeIf(v->v.startsWith("version:"));
+            actualRest.removeIf(v->v.startsWith("version:"));
+            if(expectedRest.equals(actualRest)&&expected.contains("version:5")&&actual.contains("version:0")){
+                SQLiteDatabase db=raw(candidate,SQLiteDatabase.OPEN_READWRITE);
+                try{db.setVersion(5);}finally{db.close();}
+                normalized=expected.equals(snapshot(candidate));
+            }
+        }catch(Exception|AssertionError e){error+=" normalization:"+e.getClass().getSimpleName();}
+        android.util.Log.i("RECOVERY_LAB","NORMALIZE "+name+" exact_after="+normalized);
+        if(name.equals("header-current"))assertTrue("trusted fixture metadata correction must restore exact match",normalized);
+        if(name.equals("table-leaf")||name.equals("header-stale"))assertFalse("partial data must not be admitted",normalized);
         try{opens=roomOpen(candidate,"reopen-"+name+".db");}
         catch(Exception|AssertionError e){error+=" "+e.getClass().getSimpleName();}
         assertArrayEquals(originalHash,hash(original));

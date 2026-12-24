@@ -61,7 +61,12 @@ public class PreservationTest {
         for(int attempt=0;attempt<2;attempt++){
             LabRoom room=open(name,wal);
             boolean blocked=false;
-            try{count(room.getOpenHelper().getWritableDatabase());}
+            try{
+                // Header cases retain the direct callback regression; table cases must pass the new pre-open gate.
+                if(!header) ClosedDatabaseGate.requireHealthyClosed(f,ctx.getCacheDir());
+                int rows=count(room.getOpenHelper().getWritableDatabase());
+                android.util.Log.i("RECOVERY_LAB","GUARD unexpected open "+name+" rows="+rows);
+            }
             catch(RuntimeException e){blocked=true;android.util.Log.i("RECOVERY_LAB","GUARD "+name+" attempt="+attempt+" blocked="+e.getClass().getSimpleName());}
             finally{room.close();}
             assertTrue("corrupt input must not open as empty",blocked);
