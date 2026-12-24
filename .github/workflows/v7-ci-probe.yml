@@ -1,4 +1,4 @@
-name: 031 bounded cross-process ring and report regression - no APK
+name: 031 ring and legacy private capture isolation regression - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 694f882c8db977f5cd34c99b87bbbdf3a012f857
+      SOURCE_SHA: b7750953f83874e88bb9c2ef431987eff73403a5
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 694f882c8db977f5cd34c99b87bbbdf3a012f857
+          ref: b7750953f83874e88bb9c2ef431987eff73403a5
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -219,7 +219,7 @@ jobs:
           }
           GRADLE
           echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
-      - name: Verify bounded event ring and report regression
+      - name: Verify ring and legacy private capture isolation
         id: scoped
         continue-on-error: true
         shell: bash
@@ -228,7 +228,7 @@ jobs:
           umask 077
           prefix=com.nezabudka.testharness
           filters=()
-          for name in FinalTechnicalReportTransferTest FinalDiagnosticCaptureSafetyTest FinalDiagnosticCentreExportTest FinalDiagnosticMicrophoneCaptureTest FinalDiagnosticInsightsTest FinalDiagnosticJournalRegressionTest FinalDiagnosticEventRingTest; do
+          for name in FinalTechnicalReportTransferTest FinalDiagnosticCaptureSafetyTest FinalDiagnosticCentreExportTest FinalDiagnosticMicrophoneCaptureTest FinalDiagnosticInsightsTest FinalDiagnosticJournalRegressionTest FinalDiagnosticEventRingTest FinalCrashReportTest; do
             filters+=(--tests "$prefix.$name")
           done
           set +e
@@ -244,7 +244,7 @@ jobs:
           sys.path.insert(0,"ci")
           from nde_junit_integrity import read_suite, ReportIntegrityError
           path=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          expected={"FinalTechnicalReportTransferTest":5,"FinalDiagnosticCaptureSafetyTest":5,"FinalDiagnosticCentreExportTest":12,"FinalDiagnosticMicrophoneCaptureTest":7,"FinalDiagnosticInsightsTest":16,"FinalDiagnosticJournalRegressionTest":3,"FinalDiagnosticEventRingTest":4}
+          expected={"FinalTechnicalReportTransferTest":5,"FinalDiagnosticCaptureSafetyTest":6,"FinalDiagnosticCentreExportTest":12,"FinalDiagnosticMicrophoneCaptureTest":7,"FinalDiagnosticInsightsTest":16,"FinalDiagnosticJournalRegressionTest":3,"FinalDiagnosticEventRingTest":4,"FinalCrashReportTest":3}
           prefix="com.nezabudka.testharness."
           expected_identities=set()
           for name,count in expected.items():
@@ -267,11 +267,11 @@ jobs:
           totals=tuple(sum(v[k] for v in results.values()) for k in ("tests","failures","errors","skipped"))
           rc=int(os.environ["SCOPED_GRADLE_RC"])
           complete=set(results)==set(expected) and seen==expected_identities
-          accepted=complete and rc==0 and totals==(52,0,0,0)
+          accepted=complete and rc==0 and totals==(56,0,0,0)
           (path/"scoped-summary.txt").write_text(repr({"results":results,"totals":totals,"gradle_exit":rc,"complete":complete,"accepted":accepted})+"\n")
           print("Scoped tests=%d failures=%d errors=%d skipped=%d" % totals)
           print("Gradle exit=%d complete_expected_scope=%s" % (rc,complete))
-          print("Bounded ring control accepted=%s" % accepted)
+          print("Ring and legacy migration control accepted=%s" % accepted)
           if not accepted:
               raise SystemExit("Scoped report experiment rejected; encrypted evidence retained.")
           PY
