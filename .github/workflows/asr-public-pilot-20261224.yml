@@ -1,4 +1,4 @@
-name: Public ASR-03 standalone speech gate
+name: Public ASR-04 synthetic command stress
 on:
   push:
     branches: [research/asr-public-pilot-20261224]
@@ -34,7 +34,12 @@ jobs:
           cp research/asr-public-pilot/{corpus_preflight.py,test_corpus_preflight.py} pilot/
           cp research/asr-public-pilot/{vad_pilot.py,test_vad_pilot.py} pilot/
           cp research/asr-public-pilot/{gate_pilot.py,test_gate_pilot.py} pilot/
+          echo 'd4ee1e45ddf454e74545f211030b2e6939faaead29c915d4ccc6e4fc5374754c  research/asr-public-pilot/command-pilot.tar.gz' | sha256sum -c
+          tar -xzf research/asr-public-pilot/command-pilot.tar.gz -C pilot
           cd pilot
+          echo 'c6117cff65d64f25b5befd705672789b41c19b1252d318145100663b6c7f5bb6  command_pilot.py' | sha256sum -c
+          echo '7c7ae340a943ffb562f067fe389d9bfc24c8bce01e15ea8022eb1aa72e3c0659  test_command_pilot.py' | sha256sum -c
+          echo 'ba44c648df5b259fef7b1b96159a46cd21897c8dadec01e50ce393eb08eb1029  tone_guard.py' | sha256sum -c
           echo '33c2736d0635cd643146b6b707d83a095dfada1e1e9ae0571ef117df8347e4c0  gate_pilot.py' | sha256sum -c
           echo 'e5365abae214267f8392735bf4d4d19a97dc2a19b87afa02dacd252d78e7cc75  test_gate_pilot.py' | sha256sum -c
           echo '2a14cb53ab9382a0a04f89be4f29335f18301ae97e4f1f7287eaf7db5151e39d  vad_pilot.py' | sha256sum -c
@@ -45,30 +50,36 @@ jobs:
           echo 'ae7b6650c538827898d43b5bdf7c237fb7b54661810baab0f92857c2cf9018a5  test_download_policy.py' | sha256sum -c
           echo 'e68bfdf9b2a3b36cbf548035295fac6864a14f20135fc4bdb3da380374fa325b  pilot.py' | sha256sum -c
           echo 'c67af5c31760bd2f295149adebac1bc262a8cc0a98ce3e1b79159b2712ac153d  test_pilot.py' | sha256sum -c
-          python3 -m unittest -v test_pilot test_download_policy test_corpus_preflight test_vad_pilot test_gate_pilot 2>&1 | tee ../report/tests.txt
+          python3 -m unittest -v test_pilot test_download_policy test_corpus_preflight test_vad_pilot test_gate_pilot test_command_pilot 2>&1 | tee ../report/tests.txt
       - name: Verify corpus and model inputs before compiling
         shell: bash
-        run: python3 pilot/gate_pilot.py --prepare
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends espeak-ng
+          python3 pilot/command_pilot.py --prepare
       - name: Build pinned CPU whisper
         shell: bash
         run: |
           command -v ffmpeg
+          python3 -m venv .venv
+          .venv/bin/pip install vosk==0.3.45
+          .venv/bin/pip freeze > report/pip-freeze.txt
           git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp.git whisper
           test "$(git -C whisper rev-parse HEAD)" = 96ec4d9823e9d0211944172da35f9f29134af990
           cmake -S whisper -B whisper/build -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DGGML_NATIVE=OFF -DGGML_CUDA=OFF -DCMAKE_BUILD_TYPE=Release
-          cmake --build whisper/build --target whisper-vad-speech-segments -j 2
+          cmake --build whisper/build --target whisper-cli whisper-vad-speech-segments -j 2
           test -x whisper/build/bin/whisper-vad-speech-segments
           lscpu > report/cpu.txt
           ffmpeg -version > report/ffmpeg.txt
-      - name: Standalone VAD gate configurations
+      - name: Synthetic commands, raw ASR and shadow gates
         shell: bash
         run: |
-          python3 pilot/gate_pilot.py whisper/build/bin/whisper-vad-speech-segments
+          .venv/bin/python pilot/command_pilot.py whisper/build/bin/whisper-cli whisper/build/bin/whisper-vad-speech-segments
       - name: Save only public result metadata
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: public-asr03-gate-report
+          name: public-asr04-command-report
           path: report/
           if-no-files-found: warn
           retention-days: 14
