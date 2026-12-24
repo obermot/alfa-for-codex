@@ -19,7 +19,7 @@ import java.util.concurrent.*;
 /** Laboratory only: system-owned job and a fault-injection mode for controller process death.
  * No guaranteed execution time. No production data. */
 public final class DiagnosticWatchJob extends JobService {
-    public static final int ID=48172, CRASH_ID=48173;
+    public static final int ID=48172, CRASH_ID=48173, ACTIVE_CRASH_ID=48174;
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
     private JobParameters active;
@@ -41,21 +41,31 @@ public final class DiagnosticWatchJob extends JobService {
         work=executor.submit(()->{
             boolean retry=false;
             try{
-                boolean crash=p.getExtras().getBoolean("crash_once");
-                File dir=new File(getFilesDir(),crash?"watch-job-crash":"watch-job");
+                int crashMode=p.getExtras().getInt("crash_mode",0);
+                boolean crash=crashMode!=0;
+                File dir=new File(getFilesDir(),crashMode==2?"watch-job-active-crash":crash?"watch-job-crash":"watch-job");
                 DiagnosticSupervisor supervisor=new DiagnosticSupervisor(this,dir,3,5000);
                 File marker=new File(dir,"crash-marker");
-                int[] charged={0};
-                DiagnosticSupervisor.Outcome result=supervisor.runWithHook(count->{
+                int[] charged={0},workerPid={0};
+                boolean inject=crash&&!marker.exists();
+                DiagnosticSupervisor.Outcome result=supervisor.runWithHooks(count->{
                     charged[0]=count;
-                    if(crash&&!marker.exists()){
+                    if(inject&&crashMode==1){
                         write(marker,Process.myPid()+":"+count);
                         android.util.Log.i("RECOVERY_LAB","WATCH_CONTROLLER_KILL pid="+Process.myPid()+" charged="+count);
                         Process.killProcess(Process.myPid());
                         throw new IOException("kill returned unexpectedly");
                     }
-                },0);
-                write(new File(dir,"receipt"),result.name()+":"+Process.myPid()+":"+charged[0]);
+                },pid->{
+                    workerPid[0]=pid;
+                    if(inject&&crashMode==2){
+                        write(marker,Process.myPid()+":"+charged[0]+":"+pid);
+                        android.util.Log.i("RECOVERY_LAB","WATCH_ACTIVE_CONTROLLER_KILL controller="+Process.myPid()+" worker="+pid);
+                        Process.killProcess(Process.myPid());
+                        throw new IOException("kill returned unexpectedly");
+                    }
+                },inject&&crashMode==2?2:0);
+                write(new File(dir,"receipt"),result.name()+":"+Process.myPid()+":"+charged[0]+":"+workerPid[0]);
                 android.util.Log.i("RECOVERY_LAB","WATCH_JOB_RESULT "+result+" pid="+Process.myPid()+" charged="+charged[0]+" crash="+crash);
                 retry=result==DiagnosticSupervisor.Outcome.BUSY||result==DiagnosticSupervisor.Outcome.UNCONFIRMED;
             }catch(InterruptedException e){Thread.currentThread().interrupt();return;}
@@ -75,9 +85,11 @@ public final class DiagnosticWatchJob extends JobService {
     }
     @Override public void onDestroy(){active=null;executor.shutdownNow();super.onDestroy();}
     public static int schedule(Context ctx){return schedule(ctx,false);}
-    static int schedule(Context ctx,boolean crashOnce){
-        PersistableBundle extras=new PersistableBundle();extras.putBoolean("crash_once",crashOnce);
-        JobInfo job=new JobInfo.Builder(crashOnce?CRASH_ID:ID,new ComponentName(ctx,DiagnosticWatchJob.class))
+    static int schedule(Context ctx,boolean crashOnce){return scheduleMode(ctx,crashOnce?1:0);}
+    static int scheduleActiveCrash(Context ctx){return scheduleMode(ctx,2);}
+    private static int scheduleMode(Context ctx,int mode){
+        PersistableBundle extras=new PersistableBundle();extras.putInt("crash_mode",mode);
+        JobInfo job=new JobInfo.Builder(mode==2?ACTIVE_CRASH_ID:mode==1?CRASH_ID:ID,new ComponentName(ctx,DiagnosticWatchJob.class))
             .setExtras(extras).setMinimumLatency(0).setOverrideDeadline(5000)
             .setBackoffCriteria(10000,JobInfo.BACKOFF_POLICY_LINEAR).build();
         return ctx.getSystemService(JobScheduler.class).schedule(job);

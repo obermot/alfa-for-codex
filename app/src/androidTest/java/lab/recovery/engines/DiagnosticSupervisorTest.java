@@ -68,6 +68,41 @@ public class DiagnosticSupervisorTest {
             android.util.Log.i("RECOVERY_LAB","WATCH_CONTROLLER_RESTART old="+killed[0]+" new="+resumed[1]+" charged="+resumed[2]);
         }finally{scheduler.cancel(DiagnosticWatchJob.CRASH_ID);}
     }
+    @Test public void globalAdmissionBlocksDifferentStateRoots()throws Exception{
+        File a=dir(),b=dir();
+        try(RandomAccessFile f=new RandomAccessFile(new File(ctx.getFilesDir(),"diagnostic-supervisor.global.lock"),"rw");FileLock lock=f.getChannel().lock()){
+            assertEquals(DiagnosticSupervisor.Outcome.BUSY,supervisor(a).run(0));
+            assertEquals(DiagnosticSupervisor.Outcome.BUSY,supervisor(b).run(0));
+            assertFalse(new File(a,"attempts").exists());
+            assertFalse(new File(b,"attempts").exists());
+        }
+        assertEquals(DiagnosticSupervisor.Outcome.HEALTHY,supervisor(b).run(0));
+    }
+    @Test public void controllerDiesWhileDiagnosticWorkerBlocked()throws Exception{
+        JobScheduler scheduler=ctx.getSystemService(JobScheduler.class);
+        scheduler.cancel(DiagnosticWatchJob.ACTIVE_CRASH_ID);
+        File dir=new File(ctx.getFilesDir(),"watch-job-active-crash");
+        if(dir.exists()){
+            File[] old=dir.listFiles();assertNotNull(old);
+            for(File f:old)assertTrue("stale test file",f.delete());
+        }
+        File marker=new File(dir,"crash-marker"),receipt=new File(dir,"receipt");
+        assertEquals(JobScheduler.RESULT_SUCCESS,DiagnosticWatchJob.scheduleActiveCrash(ctx));
+        long deadline=SystemClock.elapsedRealtime()+120000;
+        try{
+            while(!receipt.isFile()&&SystemClock.elapsedRealtime()<deadline)Thread.sleep(100);
+            assertTrue("active worker kill marker missing",marker.isFile());
+            assertTrue("OS did not restart job",receipt.isFile());
+            String[] killed=new String(Files.readAllBytes(marker.toPath()),StandardCharsets.US_ASCII).split(":");
+            String[] resumed=new String(Files.readAllBytes(receipt.toPath()),StandardCharsets.US_ASCII).split(":");
+            assertEquals(3,killed.length);assertEquals(4,resumed.length);
+            assertEquals("1",killed[1]);assertEquals("HEALTHY",resumed[0]);
+            assertNotEquals(killed[0],resumed[1]);assertEquals("2",resumed[2]);
+            assertNotEquals("orphaned worker must be retired",killed[2],resumed[3]);
+            assertTrue(Integer.parseInt(resumed[3])>0);
+            android.util.Log.i("RECOVERY_LAB","WATCH_ACTIVE_RESTART old_controller="+killed[0]+" new_controller="+resumed[1]+" old_worker="+killed[2]+" new_worker="+resumed[3]+" charged="+resumed[2]);
+        }finally{scheduler.cancel(DiagnosticWatchJob.ACTIVE_CRASH_ID);}
+    }
     @Test public void osScheduledIndependentController()throws Exception{
         File dir=new File(ctx.getFilesDir(),"watch-job"), receipt=new File(dir,"receipt");
         ctx.getSystemService(JobScheduler.class).cancel(DiagnosticWatchJob.ID);
