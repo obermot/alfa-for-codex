@@ -34,8 +34,8 @@ jobs:
           cp research/asr-public-pilot/{corpus_preflight.py,test_corpus_preflight.py} pilot/
           cp research/asr-public-pilot/{vad_pilot.py,test_vad_pilot.py} pilot/
           cd pilot
-          echo '697f685931ec636d86ed50e6a2476bb0b93320f5618a2b5517c291799cefab8e  vad_pilot.py' | sha256sum -c
-          echo 'b2f96b0ca6449e741a40cf567d349fdfcc47abd7697269b3db3c3bf0ee23ec83  test_vad_pilot.py' | sha256sum -c
+          echo '2a14cb53ab9382a0a04f89be4f29335f18301ae97e4f1f7287eaf7db5151e39d  vad_pilot.py' | sha256sum -c
+          echo '53cd0b66ec62dfb6de233f25b6be0b2ad534740ae95dd8711aa93597491e5d66  test_vad_pilot.py' | sha256sum -c
           echo 'dd9000020ad9f7567e0917bea0edd076f1acdb775405f30405beb8e4a1e18fa6  corpus_preflight.py' | sha256sum -c
           echo '61d9e659a75ce58054eae5198216d393a97bd9141fc815a44895026d18d19063  test_corpus_preflight.py' | sha256sum -c
           echo 'cee12bc94ab4123394efcb10a34afcca018805dce8e458b56342a4c8bfa54864  download_policy.py' | sha256sum -c

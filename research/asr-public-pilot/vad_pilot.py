@@ -8,16 +8,25 @@ VAD_FLAGS=['--vad','-vt','0.5','-vspd','250','-vsd','100','-vp','30','-vo','0.1'
 N=93
 
 def balanced(text,exclude,n=6):
-    groups={g:[] for g in ('MALE','FEMALE')}
+    # Aim for 6+6; where impossible fill from remaining eligible distinct IDs.
+    eligible=[]
     for line in text.splitlines():
         if not line.strip():continue
         r=line.strip().split('\t')
-        if len(r)!=7:raise ValueError('unexpected TSV')
-        if r[0] not in exclude and r[6] in groups:groups[r[6]].append(line)
-    out=[];seen=set(exclude)
-    for g in groups:
-        chosen=c.select_rows('\n'.join(l for l in groups[g] if l.split('\t')[0] not in seen),n)
-        out.extend(chosen);seen.update(r[0] for r in chosen)
+        if len(r)!=7 or not r[0].isdigit() or not r[5].isdigit():raise ValueError('unexpected TSV')
+        if r[0] not in exclude and 16000<=int(r[5])<=240000 and pilot.tokens(r[3]):eligible.append((r[0],r[1],r[3],r[6]))
+    eligible.sort(key=lambda r:hashlib.sha256(('public-pilot-20261224:'+r[1]).encode()).hexdigest())
+    seen=set(exclude);out=[]
+    for g in ('MALE','FEMALE'):
+        for r in eligible:
+            if sum(x[3]==g for x in out)>=n:break
+            if r[3]==g and r[0] not in seen:out.append(r);seen.add(r[0])
+    for r in eligible:
+        if len(out)>=2*n:break
+        if r[0] not in seen:out.append(r);seen.add(r[0])
+    if len(out)!=2*n:raise ValueError('insufficient distinct heldout sentence IDs')
+    import re
+    if any(not re.fullmatch(r'[A-Za-z0-9_.-]+\.wav',r[1]) for r in out):raise ValueError('invalid filename')
     return out
 
 def pcm(path,values):
@@ -48,8 +57,7 @@ def validate(rows,work):
         rr=[r for r in rows if r['lang']==lang]
         for k,n in [('original',12),('negative_original',2),('holdout',12),('negative_new',3),('quiet',2)]:
             if sum(r['kind']==k for r in rr)!=n:raise ValueError('bad group size')
-        for g in ('MALE','FEMALE'):
-            if sum(r['kind']=='holdout' and r['gender']==g for r in rr)!=6:raise ValueError('gender balance')
+        if len({r['id'] for r in rr if r['kind']=='holdout'})!=12:raise ValueError('duplicate holdout')
     return rows
 
 def prepare(work,report):
@@ -64,8 +72,16 @@ def prepare(work,report):
         new=pilot.extract_selected(data/'audio/test.tar.gz',chosen,work/'audio',lang)
         for r in new:r['kind']='holdout'
         rows.extend(new)
+        # Two distinct quiet copies; prefer one per gender if available.
+        q=[]
         for g in ('MALE','FEMALE'):
-            r=next(r for r in new if r['gender']==g);rows.append(variant(r,work/'audio'/(r['id']+'-quiet.wav'),'quiet'))
+            r=next((r for r in new if r['gender']==g),None)
+            if r is not None:q.append(r)
+        for r in new:
+            if len(q)==2:break
+            if r not in q:q.append(r)
+        for r in q:rows.append(variant(r,work/'audio'/(r['id']+'-quiet.wav'),'quiet'))
+        print('holdout gender counts',lang,{g:sum(r['gender']==g for r in new) for g in sorted({r['gender'] for r in new})},flush=True)
         for k in ('noise','chord','burst'):rows.append(negative(lang,k,work/'audio'/(lang+'-'+k+'.wav')))
     validate(rows,work)
     (work/'vad-inputs.json').write_text(json.dumps([rows,pins],ensure_ascii=False),encoding='utf-8')

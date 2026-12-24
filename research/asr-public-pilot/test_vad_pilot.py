@@ -5,6 +5,10 @@ class Vad(unittest.TestCase):
     def test_balance(self):
         text='\n'.join(f'{i}\t{i}-{g}.wav\tword\tword\tx\t16000\t{g}' for i in range(20) for g in ('MALE','FEMALE'))
         r=v.balanced(text,{'0','1'},6);self.assertEqual(len(r),12);self.assertEqual(len({x[0] for x in r}),12);self.assertFalse({'0','1'}&{x[0] for x in r});self.assertEqual(sum(x[3]=='FEMALE' for x in r),6)
+    def test_single_gender(self):
+        text="\n".join(f"{i}\t{i}.wav\tword\tword\tx\t16000\tMALE" for i in range(20));r=v.balanced(text,{"0","1"});self.assertEqual(len(r),12);self.assertTrue(all(x[3]=="MALE" for x in r))
+    def test_partial_gender(self):
+        text="\n".join(f"{i}\t{i}.wav\tword\tword\tx\t16000\t"+("FEMALE" if i<3 else "MALE") for i in range(20));r=v.balanced(text,{"0"});self.assertEqual(len(r),12);self.assertEqual(sum(x[3]=="FEMALE" for x in r),2)
     def test_short(self):
         with self.assertRaises(ValueError):v.balanced('1\ta.wav\ta\ta\tx\t16000\tMALE',set())
     def test_negative(self):
