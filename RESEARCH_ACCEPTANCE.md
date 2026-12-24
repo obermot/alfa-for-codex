@@ -32,3 +32,6 @@ Android job 159703396293: 47/47 on API 30 x86_64. Linux SQLite job 159703396501:
 ## Next batch
 
 Four real process-death tests at PREPARED, IN_TRANSACTION, COMMITTED and RESOLVED using existing non-exported fault service, a real synthetic Room database, a separately prepared shadow digest and a worker-owned exclusive lease. Pending witness must block recovery, healthy source reconciled only with independently predicted before/after state. No arbitrary damaged data resolution. Expected 51 tests. Test only, not a new product feature. Follow-up: inspect actual job logs. No extra job for document-only changes.
+
+## Checkpoint 18 evidence update
+Checked source commit b3fcb7860c225cebd2ca15f335e2596368f0e57f; run https://github.com/obermot/alfa-for-codex/actions/runs/51666937183 ; Android job 159709586728 51/51, SQLite 159709587234 success. Real process death during witness PREPARED and IN_TRANSACTION reconciled before state; COMMITTED and RESOLVED reconciled after state. This is verified for the synthetic transaction, not every product mutation. No application changes. Separate resource-only job scheduled by this checkpoint; application and test source unchanged, no redundant regression run.
