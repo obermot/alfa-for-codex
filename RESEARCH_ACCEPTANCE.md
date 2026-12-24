@@ -1,0 +1,34 @@
+# Research acceptance map — checkpoint 17
+
+Overall status: INCOMPLETE. No authorization to deploy, modify production code, auto-replace a user database, or modify canonical project requirements. This public lab contains synthetic data only. The private project requirements were consulted read-only; no private code or document content is copied here. Method: NDE-METHOD-1; reference/coverage discipline and algorithm-first runtime. Source of truth for product behavior remains in the private repository. This file tracks candidate laboratory evidence only; it does not create or replace canonical reference IDs.
+
+## Scope and evidence
+
+Checked lab commit: fea2470857708e95f50055b12575f499f6d0f9f0
+Run: https://github.com/obermot/alfa-for-codex/actions/runs/51665068544
+Android job 159703396293: 47/47 on API 30 x86_64. Linux SQLite job 159703396501: success. Status VERIFIED below is limited to the stated synthetic test property, not product acceptance.
+
+| Candidate capability | Laboratory status | Product integration status / restriction |
+|---|---|---|
+| Preservation on corruption, DB.INTEGRITY | VERIFIED closed synthetic DB | NOT_RUN real schema, live sidecars, storage exhaustion |
+| WCDB recovery and independent validation | VERIFIED one header damage exact; partial/stale refused | BLOCKED automated replacement of user DB is not authorized; candidate export only |
+| Semantic witness, RECOVERY.SAFETY / RECOVERY.JOURNAL | VERIFIED pending/missing/stale refusal and shadow operation fixture | NOT_RUN real mutation pathways, replay/rollback handling, cost; do not write personal data into a diagnostic log |
+| Backup verification, BACKUP.RESTORE | VERIFIED synthetic immutable publication and WAL snapshot | NOT_RUN existing archive/receipt/retention compatibility; no auto import or restore |
+| Worker/controller recovery | VERIFIED actual process deaths and scheduler restart in lab | NOT_RUN real diagnostic runtime, active alarm priority, cancellation and UI |
+| Algorithm-first | VERIFIED lab uses local deterministic SQLite, WCDB, Java and Android APIs; no AI inference/cloud dependency | NOT_RUN review actual integration and resource budget |
+| Existing 11 diagnostic rules | NOT_RUN on production; preservation experiments cover a subset of failure properties only | Do not add checks or broaden allowed repair semantics |
+| Schedule IDs, future registrations, no-replay, permissions, storage | NOT_RUN production or physical device | Do not alter the existing approved repair routes |
+| License gate | NOT_RUN full direct/transitive APK inventory and legal notices | BLOCKED inclusion until verified |
+| Actual Android hardware, target SDK, min API, power cut | NOT_RUN | Emulator evidence not device acceptance |
+| Acceptance by owner | NOT_RUN | separate from PASS |
+
+## Finish line for research handoff (not production acceptance)
+
+1. Confirm integrated positive/negative tests and journal interruption at actual SQLite transaction boundaries; retain all negative evidence.
+2. Compare against the actual current diagnostic boundary and existing scheduler, Room, backup and recovery journals read-only. Prefer reuse; propose minimum integration, no change to current behavior and no automatic database replacement.
+3. Verify dependency/license eligibility, estimate or measure overhead and define device matrix; reject unjustified dependencies. No claim of compatibility from synthetic tests.
+4. Deliver candidate source, exact checked SHA, evidence, risks, regression matrix, allowed/blocked actions and rollback plan for the existing executor. Any extension of automatic recovery authority requires owner decision. Mark research package complete only for its explicit scope, with unresolved product requirements visible.
+
+## Next batch
+
+Four real process-death tests at PREPARED, IN_TRANSACTION, COMMITTED and RESOLVED using existing non-exported fault service, a real synthetic Room database, a separately prepared shadow digest and a worker-owned exclusive lease. Pending witness must block recovery, healthy source reconciled only with independently predicted before/after state. No arbitrary damaged data resolution. Expected 51 tests. Test only, not a new product feature. Follow-up: inspect actual job logs. No extra job for document-only changes.
