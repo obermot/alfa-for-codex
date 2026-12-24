@@ -1,4 +1,4 @@
-name: Public TTS-01 neural voice host smoke
+name: Public TTS-01 RU and UK follow-up
 on:
   push:
     branches: [research/asr-public-pilot-20261224]
@@ -21,14 +21,14 @@ jobs:
         run: |
           mkdir -p report
           cd research/asr-public-pilot
-          echo '266c658561272627a43ecdf2c467ff174fd5397f6c29d21c2e9d71b0ff508ca3  tts_pilot.py' | sha256sum -c
-          echo 'bd93a64c706f77e4a978f38cc06ffced0abec53a97e6583426e7152080e42eb7  test_tts_pilot.py' | sha256sum -c
+          echo 'aa9675e7b950f0ddbe4bc57d76cf41b4a1b1a47adbf70454477e10a8816d38be  tts_pilot.py' | sha256sum -c
+          echo '2304f85ea167a0c47c17016bf35676cbb2b38f268c0b94315d035fa04e0f552e  test_tts_pilot.py' | sha256sum -c
           python3 -m unittest -v test_tts_pilot 2>&1 | tee ../../report/tests.txt
       - name: Install pinned research engine
         shell: bash
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install piper-tts==1.9.2
+          .venv/bin/pip install piper-tts==1.9.2 flatbuffers==26.12.11 numpy==2.5.5 onnxruntime==1.32.0 packaging==26.4 pathvalidate==3.3.1 protobuf==7.37.1
           .venv/bin/pip freeze > report/pip-freeze.txt
           lscpu > report/cpu.txt
       - name: Verified public models and six phrases per language
@@ -38,7 +38,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: public-tts01-report
+          name: public-tts01-ru-uk-report
           path: report/
           if-no-files-found: warn
           retention-days: 14

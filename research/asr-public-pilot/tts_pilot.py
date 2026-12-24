@@ -2,6 +2,8 @@
 import hashlib,json,pathlib,subprocess,time,wave,struct,math,sys,resource
 P=pathlib.Path
 REV='929396f9d01ab9078f9c29ef519c25d9d4940258'
+REV_BY_LANG={'ru':'cf910fb59f1d79ab3b625a63993a108751c6c25d','uk':REV,'en':REV}
+RUN_LANGS=('ru','uk')
 VOICES={'ru':('ru/ru_RU/denis/medium','ru_RU-denis-medium','cc0'),'uk':('uk/uk_UA/lada/x_low','uk_UA-lada-x_low','apache 2.0'),'en':('en/en_US/kristin/medium','en_US-kristin-medium','public domain')}
 TEXT={
 'ru':['Напоминание сохранено.','Напомню через одну минуту.','В пятницу, 15 января, в 08:30.','Не удаляю памятку.','Вы имели в виду 15 или 51?','Открой настройки. Чтобы вернуться, скажи «назад».'],
@@ -32,14 +34,14 @@ def card_ok(lang,text):
     return True
 
 def prepare(lang,work,report):
-    base,name,license_hint=VOICES[lang];d=work/lang;d.mkdir(parents=True,exist_ok=True)
-    get(f'https://huggingface.co/api/models/rhasspy/piper-voices/tree/{REV}/{base}',d/'metadata.json',1000000)
+    base,name,license_hint=VOICES[lang];rev=REV_BY_LANG[lang];d=work/lang;d.mkdir(parents=True,exist_ok=True)
+    get(f'https://huggingface.co/api/models/rhasspy/piper-voices/tree/{rev}/{base}',d/'metadata.json',1000000)
     entries={m['path']:m for m in json.loads((d/'metadata.json').read_text())}
     info={}
     for filename,limit in [('MODEL_CARD',100000), (name+'.onnx.json',200000), (name+'.onnx',100000000)]:
         key=base+'/'+filename;m=entries[key];size=(m.get('lfs') or m)['size']
         if type(size)!=int or not 0<size<=limit:raise ValueError('metadata size')
-        p=d/filename;get(f'https://huggingface.co/rhasspy/piper-voices/resolve/{REV}/{key}',p,size);info[filename]=verify(p,m,limit)
+        p=d/filename;get(f'https://huggingface.co/rhasspy/piper-voices/resolve/{rev}/{key}',p,limit);info[filename]=verify(p,m,limit)
         if filename=='MODEL_CARD':
             card=p.read_text(encoding='utf-8');(report/(lang+'-MODEL_CARD.txt')).write_text(card,encoding='utf-8')
             if not card_ok(lang,card):raise ValueError('model card requires manual review')
@@ -68,9 +70,9 @@ def worker(lang,model,report):
 def main():
     if len(sys.argv)>1 and sys.argv[1]=='--worker':
         print(json.dumps(worker(sys.argv[2],P(sys.argv[3]),P(sys.argv[4])),ensure_ascii=False));return 0
-    work=P('tts-work');report=P('report');report.mkdir(exist_ok=True);result=dict(scope='host synthetic public text; no subjective or Android quality conclusion',revision=REV,engine='piper-tts 1.9.2',voices=[])
-    for lang in VOICES:
-        entry=dict(lang=lang,voice=VOICES[lang][1]);result['voices'].append(entry)
+    work=P('tts-work');report=P('report');report.mkdir(exist_ok=True);result=dict(scope='host synthetic public text; no subjective or Android quality conclusion',revisions={l:REV_BY_LANG[l] for l in RUN_LANGS},engine='piper-tts 1.9.2',voices=[])
+    for lang in RUN_LANGS:
+        entry=dict(lang=lang,voice=VOICES[lang][1],revision=REV_BY_LANG[lang]);result['voices'].append(entry)
         try:
             model,info=prepare(lang,work,report);entry['files']=info
             cp=subprocess.run([sys.executable,__file__,'--worker',lang,str(model),str(report)],capture_output=True,text=True,encoding='utf-8',check=True,timeout=180);entry.update(status='OK',**{k:v for k,v in json.loads(cp.stdout).items() if k!='lang'})
