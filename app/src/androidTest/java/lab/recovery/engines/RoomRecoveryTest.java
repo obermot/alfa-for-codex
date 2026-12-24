@@ -122,9 +122,21 @@ public class RoomRecoveryTest {
         try{score=repair.retrieve((p,i)->true);}
         catch(Exception e){error=e.getClass().getSimpleName();}
         finally{repair.close();}
-        try{exact=expected.equals(snapshot(candidate));}
+        try{
+            List<String> actual=snapshot(candidate);
+            exact=expected.equals(actual);
+            for(String prefix:new String[]{"version:","schema:","room:","sequence:","entry:"}){
+                List<String> before=new ArrayList<>(), after=new ArrayList<>();
+                for(String line:expected)if(line.startsWith(prefix))before.add(line);
+                for(String line:actual)if(line.startsWith(prefix))after.add(line);
+                android.util.Log.i("RECOVERY_LAB","DIFF "+name+" "+prefix+" expected="+before.size()+" actual="+after.size()+" equal="+before.equals(after));
+                if(!prefix.equals("entry:")&&!before.equals(after)){
+                    android.util.Log.i("RECOVERY_LAB","META "+name+" "+prefix+" expected="+before+" actual="+after);
+                }
+            }
+        }
         catch(Exception|AssertionError e){error+=" "+e.getClass().getSimpleName();}
-        if(exact)try{opens=roomOpen(candidate,"reopen-"+name+".db");}
+        try{opens=roomOpen(candidate,"reopen-"+name+".db");}
         catch(Exception|AssertionError e){error+=" "+e.getClass().getSimpleName();}
         assertArrayEquals(originalHash,hash(original));
         assertArrayEquals(damagedHash,hash(rawImage));
