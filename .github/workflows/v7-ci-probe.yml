@@ -1,4 +1,4 @@
-name: 031 round 4 single owner-authorized APK after verified 1588 tests
+name: 031 round 5 consolidated regression only - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 41fce4885614d522287f145aaa35460cace0feeb
+      SOURCE_SHA: 8c3544f5afad4a0f1f9978559b96d3e85423ddd9
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -115,141 +115,11 @@ jobs:
                   with report.open("a") as out: out.write("CACHE_ADMITTED: 14/14 independent SHA256 matches; read-only seed. Full Android resolution still unproven.\n")
                   print("Pinned public seed admitted read-only.")
           PY
-      - name: Restore public Robolectric SDK bytes
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/public-robolectric
-          key: public-robolectric-28-35-i7-sha256-v1
-      - name: Admit exact public Robolectric SDKs
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 - <<'PY'
-          import hashlib, os, re, shutil, urllib.request, zipfile
-          from pathlib import Path
-          root=Path(os.environ["RUNNER_TEMP"])/"public-robolectric"
-          root.mkdir(exist_ok=True)
-          if root.is_symlink(): raise RuntimeError("unsafe cache root")
-          report=Path(os.environ["RUNNER_TEMP"])/"v7-reports"/"robolectric-cache.txt"
-          versions=("9-robolectric-4913185-2-i7","15-robolectric-12650502-i7")
-          central="https://repo.maven.apache.org/maven2/"
-          mirror="https://maven-central.storage-download.googleapis.com/maven2/"
-          def read_hash(url):
-              with urllib.request.urlopen(url,timeout=25) as response:
-                  raw=response.read(512).decode("ascii").strip().split()
-              if not raw or not re.fullmatch(r"[0-9a-fA-F]{64}",raw[0]): raise ValueError("invalid checksum")
-              return raw[0].lower()
-          def digest(p):
-              with p.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
-          for version in versions:
-              name="android-all-instrumented-"+version+".jar"
-              rel="org/robolectric/android-all-instrumented/"+version+"/"+name
-              checks={}
-              for source in (central,mirror):
-                  try: checks[source]=read_hash(source+rel+".sha256")
-                  except (OSError,ValueError,UnicodeError): pass
-              if len(set(checks.values()))>1: raise RuntimeError("upstream disagreement")
-              if not checks: raise RuntimeError("independent upstream SHA256 unavailable")
-              expected=next(iter(checks.values()))
-              dest=root/name
-              if dest.is_symlink() or (dest.exists() and not dest.is_file()): raise RuntimeError("unsafe cache entry")
-              reused=dest.exists()
-              if reused and digest(dest)!=expected: raise RuntimeError("cache SHA256 mismatch")
-              if not reused:
-                  # Download bytes from the other endpoint than the checksum source.
-                  candidates=[x for x in (mirror,central) if any(y!=x for y in checks)]
-                  tmp=root/(name+".partial")
-                  if tmp.exists() or tmp.is_symlink(): raise RuntimeError("unexpected partial")
-                  for source in candidates:
-                      try:
-                          with urllib.request.urlopen(source+rel,timeout=90) as response,tmp.open("xb") as out:
-                              shutil.copyfileobj(response,out)
-                      except OSError:
-                          tmp.unlink(missing_ok=True)
-                          continue
-                      if digest(tmp)!=expected: raise RuntimeError("download SHA256 mismatch")
-                      tmp.rename(dest)
-                      break
-                  if not dest.exists(): raise RuntimeError("verified SDK download unavailable")
-              with zipfile.ZipFile(dest) as z:
-                  if not z.namelist(): raise RuntimeError("empty SDK")
-              with report.open("a") as out: out.write(f"{name} {expected} {'REUSED' if reused else 'FETCHED'}\n")
-          allowed={"android-all-instrumented-"+v+".jar" for v in versions}
-          if {p.name for p in root.iterdir()}!=allowed: raise RuntimeError("unexpected cache content")
-          PY
-          echo "Both public SDKs verified."
-      - name: Persist verified public Robolectric SDKs before private checkout
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/public-robolectric
-          key: public-robolectric-28-35-i7-sha256-v1
-      - name: Restore exact public Robolectric native runtime
-        id: nativecache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/public-native-maven
-          key: public-robolectric-native-1.0.16-sha256-v1
-      - name: Verify exact native runtime and POM before private checkout
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 - <<'PY'
-          import hashlib, os, re, shutil, urllib.request
-          from pathlib import Path
-          root=Path(os.environ["RUNNER_TEMP"])/"public-native-maven"
-          rel="org/robolectric/nativeruntime-dist-compat/1.0.16/"
-          dest=root/rel
-          dest.mkdir(parents=True,exist_ok=True)
-          report=Path(os.environ["RUNNER_TEMP"])/"v7-reports"/"robolectric-native-cache.txt"
-          central="https://repo.maven.apache.org/maven2/"
-          mirror="https://maven-central.storage-download.googleapis.com/maven2/"
-          def digest(p):
-              with p.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
-          for ext in ("pom","jar"):
-              name="nativeruntime-dist-compat-1.0.16."+ext
-              checks={}
-              for source in (central,mirror):
-                  try:
-                      with urllib.request.urlopen(source+rel+name+".sha256",timeout=25) as response:
-                          value=response.read(512).decode("ascii").strip().split()
-                      if value and re.fullmatch(r"[0-9a-fA-F]{64}",value[0]): checks[source]=value[0].lower()
-                  except (OSError,ValueError,UnicodeError): pass
-              if not checks or len(set(checks.values()))!=1: raise RuntimeError("native upstream checksum unavailable or conflicting")
-              expected=next(iter(checks.values()))
-              file=dest/name
-              if file.is_symlink() or (file.exists() and not file.is_file()): raise RuntimeError("unsafe cache entry")
-              reused=file.exists()
-              if not reused:
-                  tmp=dest/(name+".partial")
-                  for source in (mirror,central):
-                      if not any(other!=source for other in checks): continue
-                      try:
-                          with urllib.request.urlopen(source+rel+name,timeout=90) as response,tmp.open("xb") as out:
-                              shutil.copyfileobj(response,out)
-                      except OSError:
-                          tmp.unlink(missing_ok=True)
-                          continue
-                      if digest(tmp)!=expected: raise RuntimeError("native download checksum mismatch")
-                      tmp.rename(file)
-                      break
-              if not file.is_file() or digest(file)!=expected: raise RuntimeError("native artifact unavailable or invalid")
-              with report.open("a") as out: out.write(f"{name} {expected} {'REUSED' if reused else 'FETCHED'}\n")
-          allowed={rel+"nativeruntime-dist-compat-1.0.16."+ext for ext in ("pom","jar")}
-          if any(p.is_symlink() for p in root.rglob("*")) or {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}!=allowed: raise RuntimeError("unexpected native cache content")
-          PY
-      - name: Save verified public native runtime
-        if: steps.nativecache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/public-native-maven
-          key: public-robolectric-native-1.0.16-sha256-v1
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 41fce4885614d522287f145aaa35460cace0feeb
+          ref: 8c3544f5afad4a0f1f9978559b96d3e85423ddd9
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -283,6 +153,8 @@ jobs:
           echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
           echo "Toolchain preparation completed."
       - name: Check source integrity and instruction files
+        id: integrity
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
@@ -304,6 +176,8 @@ jobs:
           print("Instruction assets matching source: 3/3")
           PY
       - name: Check derived diagnostic reference and canonical trigger dictionary
+        id: derived
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
@@ -329,105 +203,49 @@ jobs:
                   }
               }
           }
-          gradle.settingsEvaluated { settings ->
-              settings.dependencyResolutionManagement.repositories {
-                  exclusiveContent {
-                      forRepository {
-                          maven {
-                              name = 'RobolectricNativeCentralMirror'
-                              url = uri(new File(System.getenv('RUNNER_TEMP'), 'public-native-maven'))
-                          }
-                      }
-                      filter { includeVersion('org.robolectric', 'nativeruntime-dist-compat', '1.0.16') }
-                  }
-              }
-          }
-          gradle.projectsEvaluated {
-              def app = gradle.rootProject.project(':app')
-              // Keep the original task and dependencies; substitute only the two exact public configurations.
-              ['robolectricSdk28':'9-robolectric-4913185-2-i7','robolectricSdk35':'15-robolectric-12650502-i7'].each { configName, version ->
-                  def cfg = app.configurations.getByName(configName)
-                  def sdk = new File(System.getenv('RUNNER_TEMP'), "public-robolectric/android-all-instrumented-${version}.jar")
-                  if (!sdk.isFile()) throw new GradleException('Verified SDK missing')
-                  cfg.dependencies.clear()
-                  app.dependencies.add(configName, app.files(sdk))
-              }
-          }
           GRADLE
           echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
-      - name: Check exact approved lock and prior signed APK before assembly
+      - name: Full original regression in three modules
+        id: full
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          (
-            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-            test "$(git hash-object THIRD_PARTY_LOCK.json)" = "889f09f8a54afca979b0e83984c3a3d99f50f021"
-            printf '%s  THIRD_PARTY_LOCK.json\n' '09932b7df52542cb83e078782ac1d81d2104c1e1ec7755f1004bd41dae0a8f76' | sha256sum --check
-            python3 - <<'PY'
-          import json,pathlib
-          lock=json.loads(pathlib.Path("THIRD_PARTY_LOCK.json").read_text())
-          assert lock["composition_sha256"]=="f1d7e09cc6fa581ed0ea263006c9dbb7d6403440e61c0947d63b9ec1846f7831"
-          assert lock["source_review"]["status"]=="PASS"
-          assert len(lock["components"])==65 and len(lock["resources"])==187 and len(lock["models"])==3
-          receipt=json.loads(pathlib.Path("docs/feedback-0.1.31/device-round-20261224/package/APK.json").read_text())
-          assert receipt["sha256"]=="b9950b5e24068315026193956a2dfdca370eac7ab779c600990582897cba7939"
-          assert receipt["certificate_sha256"]=="b70ad07d42f80f9b6658b6a0f2148c9159211c1feb3600e85df9a47e934756a1"
-          assert receipt["package"]=="com.nezabudka.preview" and receipt["version_code"]==131 and receipt["version_name"]=="0.1.31"
-          PY
-            python3 ci/v7_verify_test_apk_031.py --plan docs/feedback-0.1.31/device-round-20261224/round4/LICENSE_DELTA.json --latest-receipt docs/feedback-0.1.31/device-round-20261224/package/APK.json --build-tools "$ANDROID_HOME/build-tools/36.0.0" --out "$RUNNER_TEMP/v7-reports/prior"
-            git diff --quiet HEAD -- .
-          ) >"$RUNNER_TEMP/v7-reports/package-preconditions.log" 2>&1 || { echo "Package preconditions blocked; no APK."; exit 1; }
-          echo "Exact license approval and previous APK identity verified."
-      - name: Verify installed license lock with actual runtime inventory
+          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/current-ru-light-captures"
+          export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
+          export NEZ_UI_THEME=light
+          export NEZ_UI_LANGUAGE=ru
+          mkdir -p "$NEZ_V7_CAPTURE_DIR" "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
+          set +e
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
+          rc=$?
+          set -e
+          for module in app diagnostics reminderdata; do
+            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
+              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
+            fi
+          done
+          printf '%s\n' 'RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE' >"$RUNNER_TEMP/v7-reports/visual-mode.txt"
+          set +e
+          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc" >"$RUNNER_TEMP/v7-reports/full-summary.log" 2>&1
+          summary_rc=$?
+          set -e
+          # Public log: fixed aggregate counts and numeric locators only, never raw errors.
+          grep -E '^Full regression counts: (app|diagnostics|reminderdata) \{.tests.: [0-9]+, .failures.: [0-9]+, .errors.: [0-9]+, .skipped.: [0-9]+\}$|^Failure locator: (app|diagnostics|reminderdata) [0-9]+ [0-9]+ [0-9]+ [A-Z_]+$|^Full regression total: [0-9]+$|^Gradle exit: [0-9]+$' "$RUNNER_TEMP/v7-reports/full-summary.log" || true
+          test "$summary_rc" -eq 0 || { echo "Full regression blocked; encrypted evidence retained."; exit 1; }
+          echo "Full regression passed in record mode; visual acceptance remains separate."
+      - name: Lint three modules without APK
+        id: lint
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Actual runtime inventory blocked; no APK."; exit 1; }
-          python3 ci/assistant_release_gate.py "$RUNNER_TEMP/v7-reports/runtime.json" --build-id "0.1.31-prepackage" --report "$RUNNER_TEMP/v7-reports/license-prepackage.md" >"$RUNNER_TEMP/v7-reports/license-prepackage.log" 2>&1 || { echo "NZ-LIC-001 blocked; no APK."; exit 1; }
-          git diff --quiet HEAD -- .
-          # Reconstruct original legal texts from the exact pinned, validated notice inventory.
-          python3 - <<'PY' >"$RUNNER_TEMP/v7-reports/notice-recheck.log" 2>&1
-          import json,hashlib,pathlib,os
-          root=pathlib.Path.cwd()
-          lock=json.loads((root/"THIRD_PARTY_LOCK.json").read_text())
-          records=lock["components"]+lock["models"]+lock.get("source_adaptations",[])+[r for r in lock["resources"] if r.get("origin")=="third-party-font"]
-          notices={}
-          for record in records:
-              for n in record.get("license_files",[]):
-                  p=n["path"]; sha=n["sha256"]
-                  assert p not in notices or notices[p]==sha
-                  notices[p]=sha
-          assert len(notices)==85
-          parts=[b"Nezabudka 0.1.31 - original third-party licenses and notices\n"]
-          for p,sha in sorted(notices.items()):
-              raw=(root/p).read_bytes()
-              assert hashlib.sha256(raw).hexdigest()==sha
-              parts.extend([("\n\n===== "+p+" | SHA-256 "+sha+" =====\n").encode("utf-8"),raw,b"\n"])
-          combined=b"".join(parts)
-          inventory=(json.dumps(notices,ensure_ascii=False,indent=2)+"\n").encode("utf-8")
-          assert hashlib.sha256(combined).hexdigest()=="f2d58791fa7bd705afd5d6f0f869606355711cf29b92ea14b0fda04e704be3e2"
-          assert hashlib.sha256(inventory).hexdigest()=="3103c0bd6ab566f5a02ece202fd0637a03a9f2570f4ce717ca0b95d2511200b5"
-          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          (out/"Nezabudka-0.1.31-licenses.txt").write_bytes(combined)
-          (out/"notice-inventory.json").write_bytes(inventory)
-          print("85 original notices verified against exact approved composition")
-          PY
-          echo "Actual runtime license graph and original notices passed."
-      - name: Record independently verified previous full regression and lint
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 - <<'PY'
-          import json,os,pathlib
-          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          evidence={"status":"REUSED_EXACT_TESTED_SOURCE","verified_run":51565856675,"verified_artifact":17761870153,"artifact_sha256":"511459f3c342452260e6e7268cb4b82e04e7967c4244ba35ed1ce2dfb75de59b","tested_source":"5a3f734df9924916293e7cd1a5c3aa918bf83f79","assembly_source":os.environ["SOURCE_SHA"],"changed_paths_only":["CURRENT_HANDOFF.md","THIRD_PARTY_LOCK.json","docs/feedback-0.1.31/device-round-20261224/package/APK.json"],"app_tests":1576,"diagnostics_tests":6,"reminderdata_tests":6,"total":1588,"failures":0,"errors":0,"skipped":0,"lint":"PASS","physical_acceptance":"NOT_RUN","new_test_run":False}
-          (out/"prior-verified-regression.json").write_text(json.dumps(evidence,indent=2)+"\n")
-          PY
-          echo "Reusing verified 1588/1588 and Lint; exact source comparison completed before dispatch."
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint blocked; encrypted evidence retained."; exit 1; }
+          echo "Lint passed."
       - name: Verify frozen checkout and no APK
+        if: always()
         shell: bash
         run: |
           set -euo pipefail
@@ -438,35 +256,10 @@ jobs:
           git diff --quiet HEAD -- .
           test -z "$(find app/build diagnostics/build reminderdata/build -type f -name '*.apk' -print -quit)"
           echo "Frozen source verified; no APK generated."
-      - name: Assemble single authorized test APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          git diff --quiet HEAD -- .
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:assembleDebug >"$RUNNER_TEMP/v7-reports/assemble.log" 2>&1 || { echo "Assembly blocked; encrypted evidence retained."; exit 1; }
-          # Gradle's unchanged license gate writes its generated tracked report.
-          # Archive it, then restore ONLY that report. Never hide another source change.
-          cp LICENSE_GATE_RESULT.md "$RUNNER_TEMP/v7-reports/license-gradle-prebuild.md"
-          git diff --quiet HEAD -- . ':!LICENSE_GATE_RESULT.md'
-          git restore --source=HEAD -- LICENSE_GATE_RESULT.md
-          git diff --quiet HEAD -- .
-          echo "Single assembly completed; independent verification follows."
-      - name: Verify signed APK and actual whole-package licenses
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          apk=app/build/outputs/apk/debug/app-debug.apk
-          test -s "$apk"
-          python3 ci/v7_verify_test_apk_031.py --plan docs/feedback-0.1.31/device-round-20261224/round4/LICENSE_DELTA.json --latest-receipt docs/feedback-0.1.31/device-round-20261224/package/APK.json --build-tools "$ANDROID_HOME/build-tools/36.0.0" --out "$RUNNER_TEMP/v7-reports/package" --apk "$apk" --inventory build/assistant-gate/runtime.json >"$RUNNER_TEMP/v7-reports/package-verify.log" 2>&1 || { echo "Whole-package verification blocked; do not deliver APK."; exit 1; }
-          python3 ci/assistant_release_gate.py build/assistant-gate/runtime.json --apk "$apk" --build-id "0.1.31-postpackage" --report "$RUNNER_TEMP/v7-reports/license-postpackage.md" >"$RUNNER_TEMP/v7-reports/license-postpackage.log" 2>&1
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          git diff --quiet HEAD -- .
-          cp "$apk" "$RUNNER_TEMP/v7-reports/Nezabudka-0.1.31.apk"
-          echo "Verified test APK retained in encrypted report only."
+          test "${{ steps.integrity.outcome }}" = success
+          test "${{ steps.derived.outcome }}" = success
+          test "${{ steps.full.outcome }}" = success
+          test "${{ steps.lint.outcome }}" = success
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -510,7 +303,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback031-round4-encrypted-test-apk
+          name: feedback031-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
