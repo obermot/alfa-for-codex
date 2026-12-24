@@ -62,11 +62,29 @@ public final class LabRepairPipeline {
         for(File f:files){
             if(!f.isFile()||Files.isSymbolicLink(f.toPath()))throw new IOException("unsupported source member");
             if(f.getName().endsWith("-wal")||f.getName().endsWith("-shm")||
-              (f.getName().endsWith("-journal")&&f.length()>0))throw new IOException("live or uncertain sidecar");
+              (f.getName().endsWith("-journal")&&f.length()>0))throw new IOException("live or uncertain sidecar: "+f.getName()+" bytes="+f.length());
             result.put(f.getName(),GenerationStore.hash(f));
         }
         if(!result.containsKey("source.db"))throw new IOException("missing database");
         return result;
+    }
+    /** Closed healthy DB only. Checkpoint via SQLite; do not delete sidecars by hand.
+     * The caller owns all connections to this disposable file. */
+    static void sealHealthy(File file)throws Exception{
+        SQLiteDatabase db=raw(file,SQLiteDatabase.OPEN_READWRITE);
+        try{
+            try(Cursor c=db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)",null)){
+                if(!c.moveToFirst()||c.getInt(0)!=0)throw new IOException("checkpoint busy");
+            }
+            db.disableWriteAheadLogging();
+            try(Cursor c=db.rawQuery("PRAGMA journal_mode=DELETE",null)){
+                if(!c.moveToFirst()||!"delete".equalsIgnoreCase(c.getString(0)))throw new IOException("journal mode not sealed");
+            }
+        }finally{db.close();}
+        for(String suffix:new String[]{"-wal","-shm","-journal"}){
+            File f=new File(file.getPath()+suffix);
+            if(f.exists()&&(!suffix.equals("-journal")||f.length()>0))throw new IOException("unsealed "+suffix+" bytes="+f.length());
+        }
     }
     private static void removeTree(File f){
         if(f.isDirectory()){File[] children=f.listFiles();if(children!=null)for(File c:children)removeTree(c);}
@@ -84,7 +102,7 @@ public final class LabRepairPipeline {
                 if(lock==null)throw new IOException("repair already active");
                 File source=new File(root,"preserved");
                 File manifest=new File(root,"trusted.witness");
-                String expected=new String(Files.readAllBytes(manifest.toPath()),StandardCharsets.US_ASCII).trim();
+                String expected=new WitnessLedger(manifest).committed();
                 if(!expected.matches("5:[a-f0-9]{64}"))throw new IOException("invalid independent witness");
                 Map<String,String> before=inventory(source);
                 work=Files.createTempDirectory(root.toPath(),"candidate-").toFile();
@@ -106,6 +124,8 @@ public final class LabRepairPipeline {
                     android.util.Log.i("RECOVERY_LAB","INTEGRATED candidate score="+score+" exact="+expected.equals(actual));
                 }
                 if(!expected.equals(actual))throw new IOException("semantic mismatch");
+                sealHealthy(candidate);
+                if(!expected.equals(witness(candidate)))throw new IOException("sealed candidate mismatch");
                 if(!before.equals(inventory(source)))throw new IOException("source changed");
                 if(new File(candidate.getPath()+"-wal").exists()||new File(candidate.getPath()+"-shm").exists()||
                     new File(candidate.getPath()+"-journal").length()>0)throw new IOException("candidate sidecar");

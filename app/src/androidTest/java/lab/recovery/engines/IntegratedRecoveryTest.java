@@ -16,6 +16,18 @@ import static org.junit.Assert.*;
 
 public class IntegratedRecoveryTest {
     private final Context ctx=InstrumentationRegistry.getInstrumentation().getTargetContext();
+    private void mutate(File source){
+        SQLiteDatabase db=SQLiteDatabase.openDatabase(source.getPath(),null,SQLiteDatabase.OPEN_READWRITE,ignored->{});
+        try{
+            db.beginTransaction();
+            try{
+                db.execSQL("DELETE FROM lab_entries WHERE id=8");
+                db.execSQL("UPDATE lab_entries SET state='DONE' WHERE id=10");
+                db.execSQL("INSERT INTO lab_entries(body,state) VALUES('AFTER-BACKUP','PENDING')");
+                db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
+        }finally{db.close();}
+    }
     private File fixture(boolean stale,boolean corrupt)throws Exception{
         File root=Files.createTempDirectory(ctx.getCacheDir().toPath(),"integrated-lab-").toFile();
         File originalDir=new File(root,"preserved");assertTrue(originalDir.mkdir());
@@ -35,16 +47,22 @@ public class IntegratedRecoveryTest {
         }finally{room.close();}
         File source=new File(originalDir,"source.db");Files.copy(ctx.getDatabasePath(name).toPath(),source.toPath());ctx.deleteDatabase(name);
         Database wc=new Database(source.getPath());assertTrue(wc.canOpen());wc.backup();wc.close();
+        LabRepairPipeline.sealHealthy(source);
+        WitnessLedger ledger=new WitnessLedger(new File(root,"trusted.witness"));
+        String before=LabRepairPipeline.witness(source);
+        ledger.initialize(before);
         if(stale){
-            SQLiteDatabase db=SQLiteDatabase.openDatabase(source.getPath(),null,SQLiteDatabase.OPEN_READWRITE,ignored->{});
-            try{
-                db.execSQL("DELETE FROM lab_entries WHERE id=8");
-                db.execSQL("UPDATE lab_entries SET state='DONE' WHERE id=10");
-                db.execSQL("INSERT INTO lab_entries(body,state) VALUES('AFTER-BACKUP','PENDING')");
-            }finally{db.close();}
+            File shadow=new File(root,"independent-shadow.db");
+            Files.copy(source.toPath(),shadow.toPath());
+            mutate(shadow);LabRepairPipeline.sealHealthy(shadow);
+            String after=LabRepairPipeline.witness(shadow);
+            ledger.prepare(before,after);
+            mutate(source);LabRepairPipeline.sealHealthy(source);
+            ledger.resolveHealthy(LabRepairPipeline.witness(source));
+            assertEquals(after,ledger.committed());
         }
-        String witness=LabRepairPipeline.witness(source);
-        Files.write(new File(root,"trusted.witness").toPath(),witness.getBytes(StandardCharsets.US_ASCII));
+        // Witness reading may create sidecars on some SQLite configurations; re-seal before damage.
+        LabRepairPipeline.sealHealthy(source);
         if(corrupt)try(RandomAccessFile f=new RandomAccessFile(source,"rw")){f.seek(0);f.write(new byte[16]);f.getFD().sync();}
         return root;
     }
@@ -58,7 +76,7 @@ public class IntegratedRecoveryTest {
         File root=fixture(stale,corrupt);
         Map<String,String> before=inventory(root);
         File manifest=new File(root,"trusted.witness");
-        String witness=new String(Files.readAllBytes(manifest.toPath()),StandardCharsets.US_ASCII);
+        String witness=new WitnessLedger(manifest).committed();
         if(missingWitness)assertTrue(manifest.delete());
         DiagnosticSupervisor s=new DiagnosticSupervisor(ctx,new File(root,"supervisor"),3,12000);
         DiagnosticSupervisor.Outcome outcome=s.runRepair(root);
@@ -83,5 +101,16 @@ public class IntegratedRecoveryTest {
     @Test public void realHeaderRepairThroughSupervisor()throws Exception{verify(false,true,false,true);}
     @Test public void staleRepairRejectedThroughSupervisor()throws Exception{verify(true,true,false,false);}
     @Test public void missingWitnessRejected()throws Exception{verify(false,true,true,false);}
+    @Test public void pendingMutationBlocksRepair()throws Exception{
+        File root=fixture(false,true);
+        File manifest=new File(root,"trusted.witness");
+        WitnessLedger ledger=new WitnessLedger(manifest);
+        ledger.prepare(ledger.committed(),"5:"+String.join("",Collections.nCopies(64,"a")));
+        Map<String,String> before=inventory(root);
+        DiagnosticSupervisor s=new DiagnosticSupervisor(ctx,new File(root,"supervisor"),3,12000);
+        assertEquals(DiagnosticSupervisor.Outcome.REPAIR_REJECTED,s.runRepair(root));
+        assertEquals(before,inventory(root));
+        assertFalse(new File(root,"published/active").exists());
+    }
     @Test public void healthyCopyVerifiedThroughSupervisor()throws Exception{verify(false,false,false,true);}
 }
