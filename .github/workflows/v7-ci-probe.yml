@@ -1,4 +1,4 @@
-name: 031 About regression and independent reference checks - no APK
+name: 031 independent historical reference integrity - no Android build
 on:
   push:
     branches:
@@ -14,196 +14,48 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 25
     env:
-      SOURCE_SHA: 9a9dd92ef6a45e094137636fd997054d9ce291fb
+      SOURCE_SHA: ed0953d3bce5a6f46f5b09e5270abf268ae5af6d
     steps:
-      - name: Restore pinned public dependency seed
-        id: publicseed
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: '17591536841'
-          run-id: '51162031439'
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/v7-public-seed
-          merge-multiple: true
-      - name: Independently verify public seed before private checkout
-        shell: bash
-        env:
-          SEED_DOWNLOAD: ${{ steps.publicseed.outcome }}
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/v7-reports"
-          if [ "$SEED_DOWNLOAD" != success ]; then
-            printf '%s\n' 'CACHE_NOT_USED: pinned artifact unavailable; ordinary Gradle resolution.' >"$RUNNER_TEMP/v7-reports/public-cache-verification.txt"
-            exit 0
-          fi
-          python3 - <<'PY'
-          import concurrent.futures, hashlib, os, re, tarfile, urllib.request
-          from pathlib import Path, PurePosixPath
-          temp=Path(os.environ["RUNNER_TEMP"])
-          seed=temp/"v7-public-seed"
-          report=temp/"v7-reports/public-cache-verification.txt"
-          def digest(data): return hashlib.sha256(data).hexdigest()
-          package={
-              "modules-2.tar.gz":"11fbeab9dfb5db928d51e6acc2a624ef9e44027d08691affec479e203524c74a",
-              "seed-manifest.sha256":"8cb8d726b916a284b9bee8ba8c5af34684334b45e94f6fe13900d79088eca6de",
-              "verification-metadata.xml":"d21bf7f4cae20ef248a20c78b991b9e425c4eb57f8e7ae718afc925b757cb4a5"}
-          def require(condition, message):
-              if not condition: raise RuntimeError(message)
-          for name, sha in package.items():
-              require(digest((seed/name).read_bytes())==sha,"Pinned seed package integrity mismatch: "+name)
-          manifest={}
-          for line in (seed/"seed-manifest.sha256").read_text().splitlines():
-              sha, path=line.split("  ",1)
-              require(re.fullmatch(r"[a-f0-9]{64}",sha) and path not in manifest,"Invalid manifest")
-              manifest[path]=sha
-          files={}
-          maven={}
-          with tarfile.open(seed/"modules-2.tar.gz","r:gz") as tar:
-              seen=set()
-              for member in tar.getmembers():
-                  path=PurePosixPath(member.name)
-                  require(path.parts and path.parts[0]=="modules-2" and not path.is_absolute() and ".." not in path.parts and (member.isfile() or member.isdir()),"Unsafe cache member")
-                  require(str(path) not in seen,"Duplicate cache member")
-                  seen.add(str(path))
-                  if not member.isfile(): continue
-                  data=tar.extractfile(member).read()
-                  require(str(path) in manifest and digest(data)==manifest[str(path)],"Seed member hash mismatch")
-                  files[str(path)]=data
-                  if len(path.parts)>1 and path.parts[1]=="files-2.1":
-                      require(len(path.parts)==7,"Unexpected Maven cache path")
-                      _,_,group,artifact,version,sha1,name=path.parts
-                      require(all(re.fullmatch(r"[a-zA-Z0-9._-]+",part) for part in (group,artifact,version,name)),"Invalid Maven coordinate")
-                      require(re.fullmatch(r"[0-9a-f]{1,40}",sha1) and hashlib.sha1(data).hexdigest()==sha1.zfill(40),"Maven cache address mismatch")
-                      rel="/".join([group.replace(".","/"),artifact,version,name])
-                      require(rel not in maven,"Duplicate Maven coordinate")
-                      maven[rel]=digest(data)
-              require(set(files)==set(manifest) and len(maven)==14,"Incomplete or unexpected seed scope")
-              require(maven.get("com/google/devtools/ksp/symbol-processing-gradle-plugin/2.2.20-2.0.3/symbol-processing-gradle-plugin-2.2.20-2.0.3.pom")=="01ee51f4999287f01faf38c80d81f9968462f77f8770c7faaec916784386cbf3","POM does not match prior private evidence")
-              roots=("https://maven-central.storage-download.googleapis.com/maven2/","https://repo.maven.apache.org/maven2/")
-              def verify(item):
-                  rel, expected=item
-                  # A missing checksum sidecar does not mean an artifact is missing.
-                  # Independently fetch its original bytes from the same official
-                  # Maven roots and hash them. Never admit unverifiable bytes.
-                  for root in roots:
-                      try:
-                          with urllib.request.urlopen(root+rel+".sha256", timeout=12) as response:
-                              value=response.read(512).decode("ascii").strip().split()
-                          if not value or not re.fullmatch(r"[a-fA-F0-9]{64}",value[0]): continue
-                          if value[0].lower()!=expected:
-                              return ("MISMATCH",rel,root+" (sidecar)")
-                          return ("MATCH",rel,root+" (sidecar)")
-                      except (OSError, ValueError, UnicodeError): continue
-                  for root in roots:
-                      try:
-                          with urllib.request.urlopen(root+rel, timeout=20) as response:
-                              # Seed contains only the fixed 14 small Maven artifacts.
-                              # Bound the independent fetch; no unbounded download.
-                              data=response.read(16*1024*1024+1)
-                          if len(data)>16*1024*1024: continue
-                          if digest(data)!=expected:
-                              return ("MISMATCH",rel,root+" (artifact bytes)")
-                          return ("MATCH",rel,root+" (artifact bytes)")
-                      except (OSError, ValueError, UnicodeError): continue
-                  return ("UNAVAILABLE",rel,"no independently obtained SHA256 or artifact bytes")
-              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                  results=list(pool.map(verify,sorted(maven.items())))
-              report.write_text("\n".join(" ".join(x) for x in results)+"\n")
-              require(not any(x[0]=="MISMATCH" for x in results),"Independent checksum mismatch: seed rejected")
-              if not all(x[0]=="MATCH" for x in results):
-                  with report.open("a") as out: out.write("CACHE_NOT_USED: independent provenance incomplete; ordinary Gradle resolution.\n")
-                  print("Public seed not admitted; ordinary pinned Gradle resolution.")
-              else:
-                  root=temp/"v7-public-ro"
-                  root.mkdir()
-                  tar.extractall(root,filter="data")
-                  for f in root.rglob("*"):
-                      if f.is_file(): f.chmod(0o444)
-                  for d in sorted((p for p in root.rglob("*") if p.is_dir()),key=lambda p:len(p.parts),reverse=True): d.chmod(0o555)
-                  root.chmod(0o555)
-                  with open(os.environ["GITHUB_ENV"],"a") as env: env.write("GRADLE_RO_DEP_CACHE="+str(root)+"\n")
-                  with report.open("a") as out: out.write("CACHE_ADMITTED: 14/14 independent SHA256 matches; read-only seed. Full Android resolution still unproven.\n")
-                  print("Pinned public seed admitted read-only.")
-          PY
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 9a9dd92ef6a45e094137636fd997054d9ce291fb
+          ref: ed0953d3bce5a6f46f5b09e5270abf268ae5af6d
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
-          persist-credentials: false
+          persist-credentials: true
           fetch-depth: 1
-      - name: Prepare isolated toolchain
+      - name: Admit exact historical commit objects without changing checkout
+        id: history
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           mkdir -p "$RUNNER_TEMP/v7-reports"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           (
-            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-            test -n "${JAVA_HOME_17_X64:-}"
-            test -x "$JAVA_HOME_17_X64/bin/java"
-            export JAVA_HOME="$JAVA_HOME_17_X64"
-            export PATH="$JAVA_HOME/bin:$PATH"
-            java -version
-            test -d "$ANDROID_HOME"
-            if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
-              "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
-            fi
-            cd "$RUNNER_TEMP"
-            curl --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
-            curl --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip.sha256 https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256
-            printf '%s  gradle-8.13-bin.zip\n' "$(cat gradle-8.13-bin.zip.sha256)" | sha256sum --check
-            unzip -q gradle-8.13-bin.zip
-            "$RUNNER_TEMP/gradle-8.13/bin/gradle" --version
-          ) >"$RUNNER_TEMP/v7-reports/toolchain.log" 2>&1 || { echo "Toolchain preparation failed; see encrypted report."; exit 1; }
-          echo "GRADLE_USER_HOME=$RUNNER_TEMP/v7-gradle-home" >> "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
-          echo "Toolchain preparation completed."
-      - name: Check source integrity and instruction files
-        id: integrity
+            count=0
+            for sha in 02df06506f40a2fab2abb4cc8bfddcbd115c18f2 03032f6ec387766ffc8c9dff33b2e06a6fe1a620 035233f195d7315882804dd38f27901b98213bbe 04614ccb817f492efe0362e1b66ecff4e2687479 052f9480920b7e125c9af785b683178e2dc85fb5 07b09da71c82b5353a9efd0c7ecb5e5045c33c54 09fdb908947f7bd0c82d1ce6439833e0fc97b7c9 0b6d0b3c090ba5a5707465b213be38bd19aee6a2 0f2636ef066a6045ae82e78cbcaf1a3bbe3c2953 17df6e3c34512dd361ca00f968e6ead3f8d59749 220112ea2642e189a8c1d622ab03f1bcc0d10be3 45f66d799629219a50a485ac87451bbb0f52a66b 48dc8d01a4dd4a87e881e0741e6d6ff4c7f5215a 5aa90d9e9ce47aeee1bb16dd305382c78ffa3356 5e74acf7f8385847f009201e2a3745d0278ccb0f 61208c525d864023d8f8d14dd81bed94ecae7c98 6687266a7730a7d0e925de1fe86977d6394e79c4 7059801a94cec98cd18c17a7ee6a9cdef50b9e49 7361b75c912f8308cc3745e3724f3c77275570c0 7ec4f9560bd2f0439498e78a2cab29f0a9b00ea7 86d7cbb5b3631dfcb414654593aacf1418981140 8e8cefe14ccd53567638161930e122669f4dbb02 90685a5e9ec116d5b9a276deb875b1c17272afc8 90a0f6f285f5f1946e640c7882754e5a68dae058 9440bd9a0adb36ff4dc7a39a099fc5b620fc0def 98024e39141d2aa44d8b3cb16b4d9392072e4873 98f9b8f596f4b8ca8db2ae2819928a2a3b6a5197 9aab1410903a5f5e229b26dd3ad07c064042046b 9d4f9f2e6a6f261d20008c9ad971510fac838900 a4942ac4ac0fae506d2abdf8ffdedc674edd162f a8244947bbc2c7c4175c036afd796af4c9ce1687 af30b95fdb87c6abf5376aa5803b871c75652cff afaada13e151ec1c71fb39f8665d999c1da11b69 bd3e1a9e0884b9b8c10992adc7788bf06980a8dc d1476ffbe7749b030405043adebb77c0a21e8607 d5cd157daba534c40e7898aa33072653bf6d279f d7524ea4ea939c8abff22ab8bf9d8741ed3a3106 dd0dd18ff49dfa1b1c01bde1181a3cbb73a488ce e0139baed9e9502ef59a742a1f1157f73774cb33 ecbe0710135cf39be24057f4df8d1468198c315a ed375cc1bb4f8f5d764ee32ab8e7d0ec056f55bb f1827c6f160a2a637645fe347d5a554ca25d3cf0 f44898864742b12850051efb69276f7720a33ebe f7aff3e5141278b32187af2d41f5e82fbf2cb040 f8b6eeeff4149c1fe0cffd9c24eae0249e80e64c; do
+              if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
+                git -c protocol.version=2 fetch --no-tags --depth=1 origin "$sha"
+              fi
+              git cat-file -e "$sha^{commit}"
+              count=$((count+1))
+            done
+            printf 'Admitted historical commits: %s\n' "$count"
+          ) >"$RUNNER_TEMP/v7-reports/history-admission.log" 2>&1 || { echo "Historical object admission failed; details encrypted."; exit 1; }
+          # Drop checkout authentication immediately after the last history fetch.
+          git config --local --get-regexp 'http\..*\.extraheader' | cut -d' ' -f1 | while IFS= read -r key; do git config --local --unset-all "$key"; done || true
+          echo "Required pinned historical commits admitted."
+      - name: Run independent reference and contract-map checks
+        id: structural
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          python3 -m venv "$RUNNER_TEMP/v7-py"
-          "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "Source integrity failed."; exit 1; }
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint.txt"
-          python3 - <<'PY'
-          from pathlib import Path
-          import hashlib,json,os
-          files={}
-          for name in ("final_instruction.txt","final_instruction_uk.txt","final_instruction_en.txt"):
-              a=Path("app/src/main/assets",name).read_bytes()
-              b=Path("Исходники/Инструкция",name).read_bytes()
-              assert a==b, "Instruction asset differs"
-              files[name]=hashlib.sha256(a).hexdigest()
-          Path(os.environ["RUNNER_TEMP"],"v7-reports","instructions.json").write_text(json.dumps(files,indent=2))
-          print("Instruction assets matching source: 3/3")
-          PY
-      - name: Check derived diagnostic reference and canonical trigger dictionary
-        id: derived
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          (
-            python3 ci/embed_diagnostic_reference.py --check
-            python3 ci/generate_trigger_data.py --check
-          ) >"$RUNNER_TEMP/v7-reports/derived-reference-check.log" 2>&1 || { echo "Derived reference check failed; encrypted report retained."; exit 1; }
-          echo "Derived diagnostic reference and trigger dictionary verified."
-          # Independent deterministic validation of derived map; never modify pinned checkout.
-          export PYTHONDONTWRITEBYTECODE=1
-          export PYTHONUTF8=1
+          export PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1
           status=0
           run_check() {
             local name="$1"
@@ -221,95 +73,16 @@ jobs:
           run_check nde-work-base python3 ci/work_base_check.py --structure-only
           run_check nde-reference-index python3 ci/dynamic_reference_check.py
           exit "$status"
-      - name: Configure the unchanged pinned KSP implementation
-        id: ksp
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          # Resolve the exact implementation once via Gradle, using original repositories.
-          # No redundant mandatory online POM probe; cache is admitted independently above.
-          cat >"$RUNNER_TEMP/v7-ksp.init.gradle" <<'GRADLE'
-          gradle.beforeSettings { settings ->
-              settings.pluginManagement.resolutionStrategy.eachPlugin {
-                  if (requested.id.id == 'com.google.devtools.ksp' && requested.version == '2.2.20-2.0.3') {
-                      useModule('com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.20-2.0.3')
-                  }
-              }
-          }
-          GRADLE
-          echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
-      - name: Verify both About routes and adjacent UI
-        id: scoped
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          prefix=com.nezabudka.testharness
-          filters=()
-          for name in FinalVoiceOptionsUiTest FinalDiagnosticV7UiTest; do
-            filters+=(--tests "$prefix.$name")
-          done
-          set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest "${filters[@]}" -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/scoped-regression.log" 2>&1
-          rc=$?
-          set -e
-          if [ -d app/build/test-results/testDebugUnitTest ]; then
-            cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/scoped-app"
-          fi
-          export SCOPED_GRADLE_RC="$rc"
-          python3 - <<'PY'
-          import os, pathlib, re, sys
-          sys.path.insert(0,"ci")
-          from nde_junit_integrity import read_suite, ReportIntegrityError
-          path=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          expected={"FinalVoiceOptionsUiTest":9,"FinalDiagnosticV7UiTest":14}
-          prefix="com.nezabudka.testharness."
-          expected_identities=set()
-          for name,count in expected.items():
-              source=pathlib.Path("app/src/test/java/com/nezabudka/testharness",name+".kt").read_text()
-              methods=re.findall(r"@Test(?:\([^\n]*\))?(?:\s*@Config\([^\n]*\))?\s+fun\s+(\w+)\s*\(",source)
-              if len(methods)!=count or len(set(methods))!=count:
-                  raise SystemExit("Frozen expected test inventory mismatch.")
-              expected_identities.update((prefix+name,method) for method in methods)
-          seen=set()
-          results={}
-          for file in sorted((path/"scoped-app").glob("TEST-*.xml")):
-              try:
-                  root,counts=read_suite(file,seen)
-              except ReportIntegrityError:
-                  raise SystemExit("Scoped XML integrity rejected.") from None
-              name=root.get("name","").rsplit(".",1)[-1]
-              if name not in expected or name in results or counts["tests"]!=expected[name]:
-                  raise SystemExit("Unexpected suite or count.")
-              results[name]=counts
-          totals=tuple(sum(v[k] for v in results.values()) for k in ("tests","failures","errors","skipped"))
-          rc=int(os.environ["SCOPED_GRADLE_RC"])
-          complete=set(results)==set(expected) and seen==expected_identities
-          accepted=complete and rc==0 and totals==(23,0,0,0)
-          (path/"scoped-summary.txt").write_text(repr({"results":results,"totals":totals,"gradle_exit":rc,"complete":complete,"accepted":accepted})+"\n")
-          print("Scoped tests=%d failures=%d errors=%d skipped=%d" % totals)
-          print("Gradle exit=%d complete_expected_scope=%s" % (rc,complete))
-          print("About route control accepted=%s" % accepted)
-          if not accepted:
-              raise SystemExit("Scoped report experiment rejected; encrypted evidence retained.")
-          PY
-      - name: Verify frozen checkout and no APK
+      - name: Verify frozen source and structural gate outcome
         if: always()
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
           git diff --quiet HEAD -- .
-          test -z "$(find app/build diagnostics/build reminderdata/build -type f -name '*.apk' -print -quit)"
-          echo "Frozen source verified; no APK generated."
-          test "${{ steps.integrity.outcome }}" = success
-          test "${{ steps.derived.outcome }}" = success
-          test "${{ steps.scoped.outcome }}" = success
+          test "${{ steps.history.outcome }}" = success
+          test "${{ steps.structural.outcome }}" = success
+          echo "Frozen source and all structural gates PASS. No Android build."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -353,7 +126,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback031-encrypted-evidence
+          name: feedback031-historical-reference-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
