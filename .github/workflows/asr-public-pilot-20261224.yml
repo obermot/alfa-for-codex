@@ -1,4 +1,4 @@
-name: Public TTS-01 RU and UK follow-up
+name: Public TTS-02 RHVoice host benchmark
 on:
   push:
     branches: [research/asr-public-pilot-20261224]
@@ -9,36 +9,45 @@ concurrency:
   group: public-asr-pilot-20261224
   cancel-in-progress: false
 jobs:
-  tts:
+  rhvoice:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify standalone test code
+      - name: Install signed Ubuntu packages
         shell: bash
         run: |
           mkdir -p report
-          cd research/asr-public-pilot
-          echo 'aa9675e7b950f0ddbe4bc57d76cf41b4a1b1a47adbf70454477e10a8816d38be  tts_pilot.py' | sha256sum -c
-          echo '2304f85ea167a0c47c17016bf35676cbb2b38f268c0b94315d035fa04e0f552e  test_tts_pilot.py' | sha256sum -c
-          python3 -m unittest -v test_tts_pilot 2>&1 | tee ../../report/tests.txt
-      - name: Install pinned research engine
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends librhvoice-dev=1.8.0+dfsg-3build3 rhvoice-russian=1.8.0+dfsg-3build3 rhvoice-ukrainian=1.8.0+dfsg-3build3 rhvoice-english=1.8.0+dfsg-3build3
+          dpkg-query -W -f='${Package}\t${Version}\t${Installed-Size}\n' '*rhvoice*' > report/packages.tsv
+          lscpu > report/cpu.txt
+      - name: Compile public C API probe
         shell: bash
         run: |
-          python3 -m venv .venv
-          .venv/bin/pip install piper-tts==1.9.2 flatbuffers==26.12.11 numpy==2.5.5 onnxruntime==1.32.0 packaging==26.4 pathvalidate==3.3.1 protobuf==7.37.1
-          .venv/bin/pip freeze > report/pip-freeze.txt
-          lscpu > report/cpu.txt
-      - name: Verified public models and six phrases per language
+          header=$(dpkg -L librhvoice-dev | grep '/RHVoice.h$' | head -1)
+          lib=$(dpkg -L librhvoice-dev | grep '/libRHVoice\.so$' | head -1)
+          test -f "$header"
+          test -f "$lib"
+          g++ -std=c++17 -O2 -I"$(dirname "$header")" research/asr-public-pilot/rhvoice_probe.cpp "$lib" -o /tmp/rhvoice-probe
+          sha256sum research/asr-public-pilot/rhvoice_probe.cpp /tmp/rhvoice-probe > report/hashes.txt
+      - name: Run fixed three-language phrases, no audio export
         shell: bash
-        run: .venv/bin/python research/asr-public-pilot/tts_pilot.py
-      - name: Retain generated public test phrases and metadata, no models
+        run: |
+          rc=0
+          for l in ru uk en; do
+            timeout 120 /tmp/rhvoice-probe "$l" > "report/$l.tsv" 2> "report/$l-voices.txt" || rc=1
+            cat "report/$l.tsv"
+            cat "report/$l-voices.txt"
+          done
+          exit "$rc"
+      - name: Retain public numeric metadata only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: public-tts01-ru-uk-report
+          name: public-tts02-rhvoice-report
           path: report/
           if-no-files-found: warn
           retention-days: 14
