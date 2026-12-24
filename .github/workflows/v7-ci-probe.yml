@@ -1,4 +1,4 @@
-name: 031 backup admission negative and positive scoped controls - no APK
+name: 031 independent memo and IME UI regression - no APK
 on:
   push:
     branches:
@@ -15,17 +15,8 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - mode: candidate
-            source: 5252752e174c6f8eafb2b93db27557e4c2a66178
-          - mode: negative-control
-            source: 6f417293903149a31ea568b2e6fd532d1b26452b
     env:
-      SOURCE_SHA: ${{ matrix.source }}
-      BACKUP_CONTROL_MODE: ${{ matrix.mode }}
+      SOURCE_SHA: c360f75f69f9475f0eac139ae08f5ae57a6d2cf4
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -142,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: ${{ matrix.source }}
+          ref: c360f75f69f9475f0eac139ae08f5ae57a6d2cf4
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -228,7 +219,7 @@ jobs:
           }
           GRADLE
           echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
-      - name: Verify scoped backup controls
+      - name: Verify independent memo and IME UI regression
         id: scoped
         continue-on-error: true
         shell: bash
@@ -236,14 +227,10 @@ jobs:
           set -euo pipefail
           umask 077
           prefix=com.nezabudka.testharness
-          filters=(--tests "$prefix.DiagnosticAutomaticBackupsTest")
-          if [ "$BACKUP_CONTROL_MODE" = candidate ]; then
-            for name in DiagnosticRestoreTest FinalBackupArchiveTest FinalDiagnosticBoundaryLateResultTest FinalDiagnosticHostChecksTest FinalDiagnosticRuntimeTest; do
-              filters+=(--tests "$prefix.$name")
-            done
-          elif [ "$BACKUP_CONTROL_MODE" != negative-control ]; then
-            echo "Unexpected experiment mode."; exit 1
-          fi
+          filters=()
+          for name in FinalMixedMemoUiTest FinalMemoLinkUiTest FinalOnboardImeMotionUiTest FinalImeMotionUiTest FinalOwner030UiTest FinalImeGeometryTest FinalImeMotionGeometryTest; do
+            filters+=(--tests "$prefix.$name")
+          done
           set +e
           gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest "${filters[@]}" -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/scoped-regression.log" 2>&1
           rc=$?
@@ -257,21 +244,17 @@ jobs:
           sys.path.insert(0,"ci")
           from nde_junit_integrity import read_suite, ReportIntegrityError
           path=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          mode=os.environ["BACKUP_CONTROL_MODE"]
-          expected={"DiagnosticAutomaticBackupsTest":7}
-          if mode=="candidate":
-              expected.update({"DiagnosticRestoreTest":7,"FinalBackupArchiveTest":6,"FinalDiagnosticBoundaryLateResultTest":5,"FinalDiagnosticHostChecksTest":10,"FinalDiagnosticRuntimeTest":13})
+          expected={"FinalMixedMemoUiTest":16,"FinalMemoLinkUiTest":6,"FinalOnboardImeMotionUiTest":2,"FinalImeMotionUiTest":2,"FinalOwner030UiTest":7,"FinalImeGeometryTest":12,"FinalImeMotionGeometryTest":2}
           prefix="com.nezabudka.testharness."
           expected_identities=set()
           for name,count in expected.items():
               source=pathlib.Path("app/src/test/java/com/nezabudka/testharness",name+".kt").read_text()
-              methods=re.findall(r"@Test\s+fun\s+(\w+)\s*\(",source)
+              methods=re.findall(r"@Test(?:\s*@Config\([^\n]*\))?\s+fun\s+(\w+)\s*\(",source)
               if len(methods)!=count or len(set(methods))!=count:
                   raise SystemExit("Frozen expected test inventory mismatch.")
               expected_identities.update((prefix+name,method) for method in methods)
           seen=set()
           results={}
-          failure_markers={}
           for file in sorted((path/"scoped-app").glob("TEST-*.xml")):
               try:
                   root,counts=read_suite(file,seen)
@@ -281,25 +264,16 @@ jobs:
               if name not in expected or name in results or counts["tests"]!=expected[name]:
                   raise SystemExit("Unexpected suite or count.")
               results[name]=counts
-              for case in root.findall("testcase"):
-                  failure=case.find("failure")
-                  if failure is not None:
-                      failure_markers[(case.get("classname"),case.get("name"))]=(failure.get("type",""),failure.get("message","")+" "+(failure.text or ""))
           totals=tuple(sum(v[k] for v in results.values()) for k in ("tests","failures","errors","skipped"))
           rc=int(os.environ["SCOPED_GRADLE_RC"])
           complete=set(results)==set(expected) and seen==expected_identities
-          expected_failures={
-              (prefix+"DiagnosticAutomaticBackupsTest","busyWriterDoesNotReserveFirstAttemptAndNextEventCreatesArchive"):"Busy writer must defer, not report a storage failure",
-              (prefix+"DiagnosticAutomaticBackupsTest","busyWriterPreservesExpiredAttemptTimestampExactly"):"Writer still busy",
-          }
-          negative_match=(set(failure_markers)==set(expected_failures) and all("AssertionError" in failure_markers[k][0] and marker in failure_markers[k][1] for k,marker in expected_failures.items()))
-          accepted=complete and ((mode=="candidate" and rc==0 and totals==(48,0,0,0)) or (mode=="negative-control" and rc!=0 and totals==(7,2,0,0) and negative_match))
-          (path/"scoped-summary.txt").write_text(repr({"mode":mode,"results":results,"totals":totals,"gradle_exit":rc,"complete":complete,"expected_negative_assertions_match":negative_match,"accepted":accepted})+"\n")
+          accepted=complete and rc==0 and totals==(47,0,0,0)
+          (path/"scoped-summary.txt").write_text(repr({"results":results,"totals":totals,"gradle_exit":rc,"complete":complete,"accepted":accepted})+"\n")
           print("Scoped tests=%d failures=%d errors=%d skipped=%d" % totals)
           print("Gradle exit=%d complete_expected_scope=%s" % (rc,complete))
-          print("Control accepted=%s mode=%s" % (accepted,mode))
+          print("Independent UI control accepted=%s" % accepted)
           if not accepted:
-              raise SystemExit("Scoped experiment rejected; encrypted evidence retained.")
+              raise SystemExit("Scoped UI experiment rejected; encrypted evidence retained.")
           PY
       - name: Verify frozen checkout and no APK
         if: always()
@@ -359,7 +333,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback031-backup-${{ matrix.mode }}-encrypted-evidence
+          name: feedback031-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
