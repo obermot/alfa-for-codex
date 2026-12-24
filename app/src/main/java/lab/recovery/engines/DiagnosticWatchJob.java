@@ -38,6 +38,7 @@ public final class DiagnosticWatchJob extends JobService {
     @Override public boolean onStartJob(JobParameters p){
         if(active!=null)return false;
         active=p;
+        android.util.Log.i("RECOVERY_LAB","WATCH_JOB_START id="+p.getJobId()+" pid="+Process.myPid());
         work=executor.submit(()->{
             boolean retry=false;
             try{
@@ -80,6 +81,7 @@ public final class DiagnosticWatchJob extends JobService {
         return true;
     }
     @Override public boolean onStopJob(JobParameters p){
+        android.util.Log.i("RECOVERY_LAB","WATCH_JOB_STOP id="+p.getJobId()+" pid="+Process.myPid());
         if(active==p){active=null;if(work!=null)work.cancel(true);work=null;}
         return true;
     }

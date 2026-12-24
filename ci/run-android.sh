@@ -9,4 +9,8 @@ fi
 gradle --no-daemon :app:connectedDebugAndroidTest "${args[@]}"
 result=$?
 adb logcat -d -s RECOVERY_LAB:I AndroidRuntime:E || true
+if [[ "$result" != 0 ]]; then
+  adb shell dumpsys jobscheduler > app/build/recovery-jobscheduler.txt || true
+  adb logcat -d -s JobScheduler:I JobServiceContext:I JobSchedulerService:I > app/build/recovery-job-logcat.txt || true
+fi
 exit "$result"

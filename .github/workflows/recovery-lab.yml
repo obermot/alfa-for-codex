@@ -2,6 +2,11 @@ name: Recovery engines isolated lab
 on:
   push:
     branches: ['research/recovery-engines-20261224']
+    paths:
+      - 'app/**'
+      - 'ci/**'
+      - 'sqlite_lab.py'
+      - '.github/workflows/recovery-lab.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,7 +63,10 @@ jobs:
         if: always()
         with:
           name: wcdb-test-results-api-${{ matrix.api }}
-          path: app/build/outputs/androidTest-results/
+          path: |
+            app/build/outputs/androidTest-results/
+            app/build/recovery-jobscheduler.txt
+            app/build/recovery-job-logcat.txt
           if-no-files-found: warn
           retention-days: 7
   resource-audit:

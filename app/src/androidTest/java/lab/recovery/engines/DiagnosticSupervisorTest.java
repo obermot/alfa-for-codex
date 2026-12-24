@@ -3,6 +3,9 @@ package lab.recovery.engines;
 import android.content.Context;
 import android.app.job.JobScheduler;
 import android.os.SystemClock;
+import android.os.Build;
+import android.app.job.PendingJobReasonsInfo;
+import java.util.Arrays;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.*;
 import java.nio.file.Files;
@@ -15,6 +18,19 @@ public class DiagnosticSupervisorTest {
     private final Context ctx=InstrumentationRegistry.getInstrumentation().getTargetContext();
     private File dir()throws Exception{return Files.createTempDirectory(ctx.getCacheDir().toPath(),"watchdog-").toFile();}
     private DiagnosticSupervisor supervisor(File d)throws Exception{return new DiagnosticSupervisor(ctx,d,3,3500);}
+    private void pending(JobScheduler scheduler,int id){
+        try{
+            android.util.Log.i("RECOVERY_LAB","WATCH_PENDING id="+id+" exists="+(scheduler.getPendingJob(id)!=null));
+            if(Build.VERSION.SDK_INT>=36){
+                android.util.Log.i("RECOVERY_LAB","WATCH_PENDING_REASONS id="+id+" "+Arrays.toString(scheduler.getPendingJobReasons(id)));
+                for(PendingJobReasonsInfo event:scheduler.getPendingJobReasonsHistory(id)){
+                    android.util.Log.i("RECOVERY_LAB","WATCH_PENDING_HISTORY id="+id+" reasons="+Arrays.toString(event.getPendingJobReasons()));
+                }
+            }else if(Build.VERSION.SDK_INT>=34){
+                android.util.Log.i("RECOVERY_LAB","WATCH_PENDING_REASON id="+id+" "+scheduler.getPendingJobReason(id));
+            }
+        }catch(RuntimeException e){android.util.Log.i("RECOVERY_LAB","WATCH_PENDING_UNAVAILABLE "+e.getClass().getSimpleName());}
+    }
     @Test public void healthy()throws Exception{
         File d=dir();assertEquals(DiagnosticSupervisor.Outcome.HEALTHY,supervisor(d).run(0));
         assertEquals(DiagnosticSupervisor.Outcome.HEALTHY,supervisor(d).run(0));
@@ -58,6 +74,7 @@ public class DiagnosticSupervisorTest {
         try{
             while(!receipt.isFile()&&SystemClock.elapsedRealtime()<deadline)Thread.sleep(100);
             assertTrue("controller kill marker missing",marker.isFile());
+            if(!receipt.isFile())pending(scheduler,DiagnosticWatchJob.CRASH_ID);
             assertTrue("OS did not restart killed job within observation window",receipt.isFile());
             String[] killed=new String(Files.readAllBytes(marker.toPath()),StandardCharsets.US_ASCII).split(":");
             String[] resumed=new String(Files.readAllBytes(receipt.toPath()),StandardCharsets.US_ASCII).split(":");
@@ -92,6 +109,7 @@ public class DiagnosticSupervisorTest {
         try{
             while(!receipt.isFile()&&SystemClock.elapsedRealtime()<deadline)Thread.sleep(100);
             assertTrue("active worker kill marker missing",marker.isFile());
+            if(!receipt.isFile())pending(scheduler,DiagnosticWatchJob.ACTIVE_CRASH_ID);
             assertTrue("OS did not restart job",receipt.isFile());
             String[] killed=new String(Files.readAllBytes(marker.toPath()),StandardCharsets.US_ASCII).split(":");
             String[] resumed=new String(Files.readAllBytes(receipt.toPath()),StandardCharsets.US_ASCII).split(":");
@@ -131,6 +149,52 @@ public class DiagnosticSupervisorTest {
         try(RandomAccessFile f=new RandomAccessFile(workerLock,"rw");FileLock lease=f.getChannel().tryLock()){
             assertNotNull("worker lease must be released after actual termination/healthy completion",lease);
         }
+    }
+    @Test public void eventDrivenRecoveryAfterActualControllerDeath()throws Exception{
+        // Separate test of event-driven fallback, not a substitute for the autonomous restart tests.
+        JobScheduler scheduler=ctx.getSystemService(JobScheduler.class);
+        scheduler.cancel(DiagnosticWatchJob.ACTIVE_CRASH_ID);
+        File d=new File(ctx.getFilesDir(),"watch-job-active-crash");
+        if(d.exists()){
+            File[] old=d.listFiles();assertNotNull(old);
+            for(File f:old)assertTrue("stale test file",f.delete());
+        }
+        File marker=new File(d,"crash-marker");
+        assertEquals(JobScheduler.RESULT_SUCCESS,DiagnosticWatchJob.scheduleActiveCrash(ctx));
+        long end=SystemClock.elapsedRealtime()+40000;
+        try{
+            while(!marker.isFile()&&SystemClock.elapsedRealtime()<end)Thread.sleep(100);
+            assertTrue("real controller death marker required",marker.isFile());
+            String[] killed=new String(Files.readAllBytes(marker.toPath()),StandardCharsets.US_ASCII).split(":");
+            assertEquals(3,killed.length);assertEquals("1",killed[1]);
+            // Simulate an allowed application lifecycle event. Do not force a scheduled job
+            // or kill by a guessed PID. Wait for both controller and worker leases to release.
+            scheduler.cancel(DiagnosticWatchJob.ACTIVE_CRASH_ID);
+            File controllerLock=new File(ctx.getFilesDir(),"diagnostic-supervisor.global.lock");
+            File workerLock=new File(ctx.getFilesDir(),"diagnostic-worker.global.lock");
+            boolean retired=false;
+            long until=SystemClock.elapsedRealtime()+15000;
+            while(SystemClock.elapsedRealtime()<until&&!retired){
+                try(RandomAccessFile c=new RandomAccessFile(controllerLock,"rw");
+                    FileLock cl=c.getChannel().tryLock();
+                    RandomAccessFile w=new RandomAccessFile(workerLock,"rw");
+                    FileLock wl=w.getChannel().tryLock()){
+                    retired=cl!=null&&wl!=null;
+                }catch(java.nio.channels.OverlappingFileLockException ignored){}
+                if(!retired)Thread.sleep(100);
+            }
+            assertTrue("old controller/worker must release both leases",retired);
+            int[] charge={0},worker={0};
+            // If the scheduler already recovered before cancellation, a fresh event legitimately
+            // sees an already verified healthy state; do not silently reset the expected count.
+            // A receipt means this run is unsuitable as evidence of the event fallback.
+            assertFalse("OS recovered before the test event; no fallback evidence",new File(d,"receipt").exists());
+            assertEquals(DiagnosticSupervisor.Outcome.HEALTHY,supervisor(d).runWithHooks(
+                n->charge[0]=n,pid->worker[0]=pid,0));
+            assertEquals("persistent attempt budget must be retained",2,charge[0]);
+            assertNotEquals("worker must be replaced",Integer.parseInt(killed[2]),worker[0]);
+            android.util.Log.i("RECOVERY_LAB","WATCH_EVENT_FALLBACK healthy charged="+charge[0]+" worker="+worker[0]);
+        }finally{scheduler.cancel(DiagnosticWatchJob.ACTIVE_CRASH_ID);}
     }
     @Test public void osScheduledIndependentController()throws Exception{
         File dir=new File(ctx.getFilesDir(),"watch-job"), receipt=new File(dir,"receipt");
