@@ -1,4 +1,4 @@
-name: 031 owner feedback corrected exact scope and transition regression
+name: 031 owner feedback scoped test-only retry and lint
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: d6f0dbedd1fa8cd459445e8000a428208480492f
+      SOURCE_SHA: 1ba7da4f7b27793df07e20054c6fce1e8c4ed94a
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -249,7 +249,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: d6f0dbedd1fa8cd459445e8000a428208480492f
+          ref: 1ba7da4f7b27793df07e20054c6fce1e8c4ed94a
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -355,17 +355,13 @@ jobs:
           }
           GRADLE
           echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
-      - name: Revalidate exact license composition without packaging
+      - name: Reuse verified unchanged production license evidence
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory blocked; encrypted report retained."; exit 1; }
-          python3 ci/v7_test_apk_feedback_20261224_preflight.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" >"$RUNNER_TEMP/v7-reports/license-gate.log" 2>&1 || { echo "Exact license composition blocked; encrypted evidence retained."; exit 1; }
-          git diff --quiet HEAD -- .
-          echo "Exact license candidate passed existing validator; no APK."
-      - name: Full original regression in three modules
-        id: full
+          printf '%s\n' 'Prior exact production scope license preflight PASS; run 51466807968, artifact 17720039206; only four test files and handoff changed. No new license claim or APK.' >"$RUNNER_TEMP/v7-reports/license-reuse.txt"
+      - name: Retry only four affected test classes
         shell: bash
         run: |
           set -euo pipefail
@@ -375,18 +371,49 @@ jobs:
           export NEZ_UI_THEME=light
           export NEZ_UI_LANGUAGE=ru
           mkdir -p "$NEZ_V7_CAPTURE_DIR" "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
+          python3 - <<'PY' >"$RUNNER_TEMP/v7-reports/scoped-selectors.txt"
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,"ci")
+          from v7_regression_diagnostics import file_index
+          paths={v:k for k,v in file_index().items()}
+          for i in (63,64,116,155):
+              p=Path(paths[i])
+              assert str(p).startswith("app/src/test/java/com/nezabudka/testharness/")
+              print("com.nezabudka.testharness."+p.stem)
+          PY
+          mapfile -t classes <"$RUNNER_TEMP/v7-reports/scoped-selectors.txt"
+          test "${#classes[@]}" = 4
+          args=()
+          for class in "${classes[@]}"; do args+=(--tests "$class"); done
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest "${args[@]}" -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/scoped-regression.log" 2>&1
           rc=$?
           set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
-            fi
-          done
-          printf '%s\n' 'RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE' >"$RUNNER_TEMP/v7-reports/visual-mode.txt"
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc" >"$RUNNER_TEMP/v7-reports/full-summary.log" 2>&1 || { echo "Full regression blocked; encrypted evidence retained."; exit 1; }
-          echo "Full regression passed in record mode; visual acceptance remains separate."
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/scoped-app"
+          fi
+          python3 - "$rc" <<'PY' >"$RUNNER_TEMP/v7-reports/scoped-summary.log" 2>&1 || { echo "Scoped regression blocked; encrypted evidence retained."; exit 1; }
+          import os,sys,xml.etree.ElementTree as ET
+          from pathlib import Path
+          report=Path(os.environ["RUNNER_TEMP"])/"v7-reports"
+          classes=(report/"scoped-selectors.txt").read_text().splitlines()
+          assert len(classes)==4 and len(set(classes))==4
+          expected=dict(zip(classes,(8,10,4,7)))
+          observed={}
+          for path in (report/"scoped-app").glob("TEST-*.xml"):
+              root=ET.parse(path).getroot()
+              name=root.attrib["name"]
+              assert name not in observed
+              observed[name]={k:int(root.attrib.get(k,0)) for k in ("tests","failures","errors","skipped")}
+          print(observed)
+          assert int(sys.argv[1])==0
+          assert set(observed)==set(expected)
+          for name,count in expected.items():
+              assert observed[name]==dict(tests=count,failures=0,errors=0,skipped=0)
+          print("Scoped retry PASS 29/29; separate from prior full regression.")
+          PY
+          echo "Scoped retry passed; not a new full regression result."
       - name: Lint three modules without APK
         shell: bash
         run: |
