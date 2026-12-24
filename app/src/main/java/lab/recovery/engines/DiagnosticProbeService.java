@@ -53,14 +53,16 @@ public final class DiagnosticProbeService extends Service {
             running=true;
             int mode=m.arg1,nonce=m.arg2;
             Messenger reply=m.replyTo;
+            String repairRoot=m.getData().getString("repair_root");
             work.post(()->{
                 respond(reply,DiagnosticSupervisor.STARTED,Process.myPid(),nonce);
                 if(mode==1){Process.killProcess(Process.myPid());return;}
                 if(mode==2){try{new CountDownLatch(1).await();}catch(InterruptedException ignored){}return;}
+                boolean accepted=mode!=3||LabRepairPipeline.run(this,repairRoot);
                 main.post(()->{
                     if(!owns(reply))return;
                     clearOwner();
-                    respond(reply,DiagnosticSupervisor.PROBE,Process.myPid(),nonce);
+                    respond(reply,accepted?DiagnosticSupervisor.PROBE:DiagnosticSupervisor.REJECTED,Process.myPid(),nonce);
                 });
             });
             return true;

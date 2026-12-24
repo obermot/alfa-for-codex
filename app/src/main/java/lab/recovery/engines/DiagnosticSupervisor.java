@@ -15,8 +15,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Full-process freeze that prevents STOP remains fail-closed. No live database writes.
  */
 public final class DiagnosticSupervisor {
-    static final int HELLO=11,PROBE=12,STOP=13,STARTED=14,BUSY=15;
-    public enum Outcome { HEALTHY, EXHAUSTED, BUSY, UNCONFIRMED, STATE_UNAVAILABLE }
+    static final int HELLO=11,PROBE=12,STOP=13,STARTED=14,BUSY=15,REJECTED=16;
+    public enum Outcome { HEALTHY, EXHAUSTED, BUSY, UNCONFIRMED, STATE_UNAVAILABLE, REPAIR_REJECTED }
     private final Context ctx;
     private final File root;
     private final int limit;
@@ -60,16 +60,22 @@ public final class DiagnosticSupervisor {
         return runWithHooks(hook,pid->{},modes);
     }
     Outcome runWithHooks(ChargedHook hook,StartedHook started,int... modes)throws InterruptedException{
+        return runInternal(hook,started,null,modes);
+    }
+    public Outcome runRepair(File repairRoot)throws InterruptedException{
+        return runInternal(count->{},pid->{},repairRoot,3);
+    }
+    private Outcome runInternal(ChargedHook hook,StartedHook started,File repairRoot,int... modes)throws InterruptedException{
         // One global admission lock for all roots / JobScheduler entry points.
         if(Looper.myLooper()==Looper.getMainLooper())throw new IllegalStateException("off main only");
         try(RandomAccessFile f=new RandomAccessFile(new File(ctx.getFilesDir(),"diagnostic-supervisor.global.lock"),"rw")){
             FileLock global;
             try{global=f.getChannel().tryLock();}catch(OverlappingFileLockException e){return Outcome.BUSY;}
             if(global==null)return Outcome.BUSY;
-            try{return runLocked(hook,started,modes);}finally{global.release();}
+            try{return runLocked(hook,started,repairRoot,modes);}finally{global.release();}
         }catch(IOException|RuntimeException e){return Outcome.STATE_UNAVAILABLE;}
     }
-    private Outcome runLocked(ChargedHook hook,StartedHook started,int... modes)throws InterruptedException{
+    private Outcome runLocked(ChargedHook hook,StartedHook started,File repairRoot,int... modes)throws InterruptedException{
         if(Looper.myLooper()==Looper.getMainLooper())throw new IllegalStateException("off main only");
         try(RandomAccessFile f=new RandomAccessFile(new File(root,"supervisor.lock"),"rw")){
             FileLock lease;
@@ -82,16 +88,17 @@ public final class DiagnosticSupervisor {
                     // Charge before starting; process death cannot erase a failed attempt.
                     persist(++count);
                     hook.afterCharge(count);
-                    Attempt result=attempt(mode,started);
+                    Attempt result=attempt(mode,started,repairRoot);
                     if(result==Attempt.HEALTHY){persist(0);return Outcome.HEALTHY;}
                     if(result==Attempt.UNCONFIRMED)return Outcome.UNCONFIRMED;
+                    if(result==Attempt.REJECTED)return Outcome.REPAIR_REJECTED;
                 }
                 return count>=limit?Outcome.EXHAUSTED:Outcome.UNCONFIRMED;
             }finally{lease.release();}
         }catch(IOException|RuntimeException e){return Outcome.STATE_UNAVAILABLE;}
     }
-    private enum Attempt {HEALTHY,DEAD,UNCONFIRMED}
-    private Attempt attempt(int mode,StartedHook started)throws InterruptedException,IOException{
+    private enum Attempt {HEALTHY,DEAD,UNCONFIRMED,REJECTED}
+    private Attempt attempt(int mode,StartedHook started,File repairRoot)throws InterruptedException,IOException{
         CountDownLatch connected=new CountDownLatch(1),dead=new CountDownLatch(1);
         AtomicReference<IBinder> peer=new AtomicReference<>();
         AtomicReference<Exception> bindError=new AtomicReference<>();
@@ -122,12 +129,14 @@ public final class DiagnosticSupervisor {
             if(pid<=0||pid==android.os.Process.myPid())return Attempt.UNCONFIRMED;
             int token=nonces.incrementAndGet();
             Message p=Message.obtain(null,PROBE,mode,token);p.replyTo=inbox;
+            if(repairRoot!=null){Bundle data=new Bundle();data.putString("repair_root",repairRoot.getAbsolutePath());p.setData(data);}
             try{remote.send(p);}catch(RemoteException e){return dead.await(timeout,TimeUnit.MILLISECONDS)?Attempt.DEAD:Attempt.UNCONFIRMED;}
             int[] entry=waitMessage(messages,STARTED,token,dead);
             if(entry!=null&&entry[1]==pid)started.afterStarted(pid);
             // STARTED is required evidence of actual work before accepting a successful result.
-            int[] answer=entry==null?null:waitMessage(messages,PROBE,token,dead);
+            int[] answer=entry==null||entry[1]!=pid?null:waitMessage(messages,PROBE,token,dead);
             if(answer!=null&&answer[1]==pid&&peer.get().isBinderAlive()){
+                if(answer[0]==REJECTED)return Attempt.REJECTED;
                 android.util.Log.i("RECOVERY_LAB","WATCHDOG healthy pid="+pid+" mode="+mode);
                 return Attempt.HEALTHY;
             }
@@ -148,7 +157,7 @@ public final class DiagnosticSupervisor {
         long end=SystemClock.elapsedRealtime()+timeout;
         while(dead.getCount()!=0&&SystemClock.elapsedRealtime()<end){
             int[] r=q.poll(Math.min(50,Math.max(1,end-SystemClock.elapsedRealtime())),TimeUnit.MILLISECONDS);
-            if(r!=null&&r[0]==what&&r[2]==nonce)return r;
+            if(r!=null&&(r[0]==what||(what==PROBE&&r[0]==REJECTED))&&r[2]==nonce)return r;
         }
         return null;
     }
