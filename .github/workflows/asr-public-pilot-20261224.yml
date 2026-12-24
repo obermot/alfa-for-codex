@@ -11,7 +11,7 @@ concurrency:
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -30,10 +30,13 @@ jobs:
           mkdir -p pilot report
           echo '29912f45ce271df4e360e8433c1ae425b48f1e7dbcdf19589f38543ecf543e43  research/asr-public-pilot/asr-pilot.tar.gz' | sha256sum -c
           tar -xzf research/asr-public-pilot/asr-pilot.tar.gz -C pilot
+          cp research/asr-public-pilot/{download_policy.py,test_download_policy.py} pilot/
           cd pilot
+          echo 'cee12bc94ab4123394efcb10a34afcca018805dce8e458b56342a4c8bfa54864  download_policy.py' | sha256sum -c
+          echo 'ae7b6650c538827898d43b5bdf7c237fb7b54661810baab0f92857c2cf9018a5  test_download_policy.py' | sha256sum -c
           echo 'e68bfdf9b2a3b36cbf548035295fac6864a14f20135fc4bdb3da380374fa325b  pilot.py' | sha256sum -c
           echo 'c67af5c31760bd2f295149adebac1bc262a8cc0a98ce3e1b79159b2712ac153d  test_pilot.py' | sha256sum -c
-          python3 -m unittest -v test_pilot 2>&1 | tee ../report/tests.txt
+          python3 -m unittest -v test_pilot test_download_policy 2>&1 | tee ../report/tests.txt
       - name: Build pinned CPU whisper and install host Vosk
         shell: bash
         run: |
@@ -51,7 +54,7 @@ jobs:
       - name: Public FLEURS test subset and negative audio
         shell: bash
         run: |
-          .venv/bin/python pilot/pilot.py whisper/build/bin/whisper-cli
+          .venv/bin/python pilot/download_policy.py whisper/build/bin/whisper-cli
       - name: Save only public result metadata
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
