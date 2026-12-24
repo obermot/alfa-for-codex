@@ -11,6 +11,8 @@ android {
 }
 dependencies {
     implementation 'com.tencent.wcdb:main:2.1.15'
+    implementation 'androidx.room:room-runtime:2.8.1'
+    annotationProcessor 'androidx.room:room-compiler:2.8.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'junit:junit:4.13.2'
 }

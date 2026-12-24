@@ -47,13 +47,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: |
-            adb logcat -c
-            set +e
-            gradle --no-daemon :app:connectedDebugAndroidTest
-            result=$?
-            adb logcat -d -s RECOVERY_LAB:I AndroidRuntime:E
-            exit "$result"
+          script: bash ci/run-android.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
