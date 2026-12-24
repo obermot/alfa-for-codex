@@ -1,4 +1,4 @@
-name: 031 round 4 seven owner corrections — license candidate and full regression
+name: 031 round 4 — corrected minute shorthand exact full regression
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 272f4e3020a8fcac9d32df1fb55b5f5be886a69a
+      SOURCE_SHA: 5a3f734df9924916293e7cd1a5c3aa918bf83f79
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -249,7 +249,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 272f4e3020a8fcac9d32df1fb55b5f5be886a69a
+          ref: 5a3f734df9924916293e7cd1a5c3aa918bf83f79
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -389,7 +389,7 @@ jobs:
           python3 - <<'PY' >"$RUNNER_TEMP/v7-reports/regression-baseline-floor.log" 2>&1 || { echo "Regression coverage below delivered baseline; encrypted report retained."; exit 1; }
           import os,pathlib,xml.etree.ElementTree as ET
           reports=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          for module,minimum in (("app",1565),("diagnostics",6),("reminderdata",6)):
+          for module,minimum in (("app",1576),("diagnostics",6),("reminderdata",6)):
               totals={k:0 for k in ("tests","failures","errors","skipped")}
               for f in (reports/("full-"+module)).glob("TEST-*.xml"):
                   for k in totals: totals[k]+=int(ET.parse(f).getroot().get(k,0))
