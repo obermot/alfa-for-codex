@@ -1,4 +1,4 @@
-name: Public ASR-04 synthetic command stress
+name: Public TTS-01 neural voice host smoke
 on:
   push:
     branches: [research/asr-public-pilot-20261224]
@@ -9,77 +9,36 @@ concurrency:
   group: public-asr-pilot-20261224
   cancel-in-progress: false
 jobs:
-  compare:
+  tts:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Provision missing FFmpeg before tests
+      - name: Verify standalone test code
         shell: bash
         run: |
-          if ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg
-          fi
-          command -v ffmpeg
-      - name: Verify standalone source and run unit tests
+          mkdir -p report
+          cd research/asr-public-pilot
+          echo '266c658561272627a43ecdf2c467ff174fd5397f6c29d21c2e9d71b0ff508ca3  tts_pilot.py' | sha256sum -c
+          echo 'bd93a64c706f77e4a978f38cc06ffced0abec53a97e6583426e7152080e42eb7  test_tts_pilot.py' | sha256sum -c
+          python3 -m unittest -v test_tts_pilot 2>&1 | tee ../../report/tests.txt
+      - name: Install pinned research engine
         shell: bash
         run: |
-          mkdir -p pilot report
-          echo '29912f45ce271df4e360e8433c1ae425b48f1e7dbcdf19589f38543ecf543e43  research/asr-public-pilot/asr-pilot.tar.gz' | sha256sum -c
-          tar -xzf research/asr-public-pilot/asr-pilot.tar.gz -C pilot
-          cp research/asr-public-pilot/{download_policy.py,test_download_policy.py} pilot/
-          cp research/asr-public-pilot/{corpus_preflight.py,test_corpus_preflight.py} pilot/
-          cp research/asr-public-pilot/{vad_pilot.py,test_vad_pilot.py} pilot/
-          cp research/asr-public-pilot/{gate_pilot.py,test_gate_pilot.py} pilot/
-          echo 'd4ee1e45ddf454e74545f211030b2e6939faaead29c915d4ccc6e4fc5374754c  research/asr-public-pilot/command-pilot.tar.gz' | sha256sum -c
-          tar -xzf research/asr-public-pilot/command-pilot.tar.gz -C pilot
-          cd pilot
-          echo 'c6117cff65d64f25b5befd705672789b41c19b1252d318145100663b6c7f5bb6  command_pilot.py' | sha256sum -c
-          echo '7c7ae340a943ffb562f067fe389d9bfc24c8bce01e15ea8022eb1aa72e3c0659  test_command_pilot.py' | sha256sum -c
-          echo 'ba44c648df5b259fef7b1b96159a46cd21897c8dadec01e50ce393eb08eb1029  tone_guard.py' | sha256sum -c
-          echo '33c2736d0635cd643146b6b707d83a095dfada1e1e9ae0571ef117df8347e4c0  gate_pilot.py' | sha256sum -c
-          echo 'e5365abae214267f8392735bf4d4d19a97dc2a19b87afa02dacd252d78e7cc75  test_gate_pilot.py' | sha256sum -c
-          echo '2a14cb53ab9382a0a04f89be4f29335f18301ae97e4f1f7287eaf7db5151e39d  vad_pilot.py' | sha256sum -c
-          echo '53cd0b66ec62dfb6de233f25b6be0b2ad534740ae95dd8711aa93597491e5d66  test_vad_pilot.py' | sha256sum -c
-          echo 'dd9000020ad9f7567e0917bea0edd076f1acdb775405f30405beb8e4a1e18fa6  corpus_preflight.py' | sha256sum -c
-          echo '61d9e659a75ce58054eae5198216d393a97bd9141fc815a44895026d18d19063  test_corpus_preflight.py' | sha256sum -c
-          echo 'cee12bc94ab4123394efcb10a34afcca018805dce8e458b56342a4c8bfa54864  download_policy.py' | sha256sum -c
-          echo 'ae7b6650c538827898d43b5bdf7c237fb7b54661810baab0f92857c2cf9018a5  test_download_policy.py' | sha256sum -c
-          echo 'e68bfdf9b2a3b36cbf548035295fac6864a14f20135fc4bdb3da380374fa325b  pilot.py' | sha256sum -c
-          echo 'c67af5c31760bd2f295149adebac1bc262a8cc0a98ce3e1b79159b2712ac153d  test_pilot.py' | sha256sum -c
-          python3 -m unittest -v test_pilot test_download_policy test_corpus_preflight test_vad_pilot test_gate_pilot test_command_pilot 2>&1 | tee ../report/tests.txt
-      - name: Verify corpus and model inputs before compiling
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends espeak-ng
-          python3 pilot/command_pilot.py --prepare
-      - name: Build pinned CPU whisper
-        shell: bash
-        run: |
-          command -v ffmpeg
           python3 -m venv .venv
-          .venv/bin/pip install vosk==0.3.45
+          .venv/bin/pip install piper-tts==1.9.2
           .venv/bin/pip freeze > report/pip-freeze.txt
-          git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp.git whisper
-          test "$(git -C whisper rev-parse HEAD)" = 96ec4d9823e9d0211944172da35f9f29134af990
-          cmake -S whisper -B whisper/build -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DGGML_NATIVE=OFF -DGGML_CUDA=OFF -DCMAKE_BUILD_TYPE=Release
-          cmake --build whisper/build --target whisper-cli whisper-vad-speech-segments -j 2
-          test -x whisper/build/bin/whisper-vad-speech-segments
           lscpu > report/cpu.txt
-          ffmpeg -version > report/ffmpeg.txt
-      - name: Synthetic commands, raw ASR and shadow gates
+      - name: Verified public models and six phrases per language
         shell: bash
-        run: |
-          .venv/bin/python pilot/command_pilot.py whisper/build/bin/whisper-cli whisper/build/bin/whisper-vad-speech-segments
-      - name: Save only public result metadata
+        run: .venv/bin/python research/asr-public-pilot/tts_pilot.py
+      - name: Retain generated public test phrases and metadata, no models
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: public-asr04-command-report
+          name: public-tts01-report
           path: report/
           if-no-files-found: warn
           retention-days: 14
