@@ -24,6 +24,10 @@ jobs:
       - name: Recover corrupt copies and compare rows
         run: python3 sqlite_lab.py
   wcdb:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 30, 36]
     if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[resource-only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -45,15 +49,15 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash ci/run-android.sh
+          script: bash ci/run-android.sh ${{ matrix.api }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: wcdb-test-results
+          name: wcdb-test-results-api-${{ matrix.api }}
           path: app/build/outputs/androidTest-results/
           if-no-files-found: warn
           retention-days: 7
