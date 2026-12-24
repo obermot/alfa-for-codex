@@ -43,6 +43,31 @@ public class DiagnosticSupervisorTest {
         }
         assertEquals(DiagnosticSupervisor.Outcome.HEALTHY,supervisor(d).run(0));
     }
+    @Test public void osRestartsKilledControllerWithoutResettingBudget()throws Exception{
+        JobScheduler scheduler=ctx.getSystemService(JobScheduler.class);
+        scheduler.cancel(DiagnosticWatchJob.CRASH_ID);
+        File dir=new File(ctx.getFilesDir(),"watch-job-crash");
+        if(dir.exists()){
+            File[] old=dir.listFiles();assertNotNull(old);
+            for(File f:old)assertTrue("stale test file",f.delete());
+        }
+        File marker=new File(dir,"crash-marker"),receipt=new File(dir,"receipt");
+        assertEquals(JobScheduler.RESULT_SUCCESS,DiagnosticWatchJob.schedule(ctx,true));
+        // Only one schedule call: Android itself must recover the abandoned job.
+        long deadline=SystemClock.elapsedRealtime()+120000;
+        try{
+            while(!receipt.isFile()&&SystemClock.elapsedRealtime()<deadline)Thread.sleep(100);
+            assertTrue("controller kill marker missing",marker.isFile());
+            assertTrue("OS did not restart killed job within observation window",receipt.isFile());
+            String[] killed=new String(Files.readAllBytes(marker.toPath()),StandardCharsets.US_ASCII).split(":");
+            String[] resumed=new String(Files.readAllBytes(receipt.toPath()),StandardCharsets.US_ASCII).split(":");
+            assertEquals("1",killed[1]);
+            assertEquals("HEALTHY",resumed[0]);
+            assertNotEquals("controller must have restarted",killed[0],resumed[1]);
+            assertEquals("attempt budget must survive death","2",resumed[2]);
+            android.util.Log.i("RECOVERY_LAB","WATCH_CONTROLLER_RESTART old="+killed[0]+" new="+resumed[1]+" charged="+resumed[2]);
+        }finally{scheduler.cancel(DiagnosticWatchJob.CRASH_ID);}
+    }
     @Test public void osScheduledIndependentController()throws Exception{
         File dir=new File(ctx.getFilesDir(),"watch-job"), receipt=new File(dir,"receipt");
         ctx.getSystemService(JobScheduler.class).cancel(DiagnosticWatchJob.ID);

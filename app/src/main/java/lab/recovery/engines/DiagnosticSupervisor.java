@@ -51,7 +51,11 @@ public final class DiagnosticSupervisor {
         File marker=new File(root,"initialized");
         if(!marker.exists())try(FileOutputStream out=new FileOutputStream(marker)){out.write(1);out.getFD().sync();}
     }
+    interface ChargedHook { void afterCharge(int count)throws IOException; }
     public Outcome run(int... modes)throws InterruptedException{
+        return runWithHook(count->{},modes);
+    }
+    Outcome runWithHook(ChargedHook hook,int... modes)throws InterruptedException{
         if(Looper.myLooper()==Looper.getMainLooper())throw new IllegalStateException("off main only");
         try(RandomAccessFile f=new RandomAccessFile(new File(root,"supervisor.lock"),"rw")){
             FileLock lease;
@@ -63,6 +67,7 @@ public final class DiagnosticSupervisor {
                     if(count>=limit)return Outcome.EXHAUSTED;
                     // Charge before starting; process death cannot erase a failed attempt.
                     persist(++count);
+                    hook.afterCharge(count);
                     Attempt result=attempt(mode);
                     if(result==Attempt.HEALTHY){persist(0);return Outcome.HEALTHY;}
                     if(result==Attempt.UNCONFIRMED)return Outcome.UNCONFIRMED;

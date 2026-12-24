@@ -3,6 +3,7 @@ package lab.recovery.engines;
 import android.app.Service;
 import android.content.Intent;
 import android.os.*;
+import android.os.Process;
 import java.util.concurrent.CountDownLatch;
 
 /** Synthetic diagnostic executor, with control plane separate from the actual probe thread. */
