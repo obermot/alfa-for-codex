@@ -1,4 +1,4 @@
-name: 031 approved About and ring legacy assertions regression - no APK
+name: 031 isolated recovery safety candidate - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: acd93d295d5a8d9f9f326836b3232508eff1c61a
+      SOURCE_SHA: 2faf00886e0bb19de4632e12cb2e72d879916848
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: acd93d295d5a8d9f9f326836b3232508eff1c61a
+          ref: 2faf00886e0bb19de4632e12cb2e72d879916848
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -219,7 +219,7 @@ jobs:
           }
           GRADLE
           echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
-      - name: Verify corrected legacy About and ring assertions
+      - name: Verify preservation, repair and backup admission
         id: scoped
         continue-on-error: true
         shell: bash
@@ -227,53 +227,71 @@ jobs:
           set -euo pipefail
           umask 077
           prefix=com.nezabudka.testharness
-          filters=()
-          for name in FinalDiagnosticScreensTest FinalFeedback12IsolationTest; do
-            filters+=(--tests "$prefix.$name")
+          args=()
+          args+=(":app:testDebugUnitTest")
+          for name in DiagnosticSourceAdmissionTest DiagnosticMaintenanceTest DiagnosticSafetyGuardTest DiagnosticSchema5CompatibilityTest FinalDiagnosticIntegratedTest FinalDiagnosticJournalRegressionTest DiagnosticAutomaticBackupsTest DiagnosticRestoreTest RecoveryLabBlockingBoundaryTest; do
+            args+=(--tests "$prefix.$name")
+          done
+          args+=(":diagnostics:testDebugUnitTest")
+          for name in DiagnosticDatabaseAdmissionTest; do
+            args+=(--tests "$prefix.$name")
+          done
+          args+=(":reminderdata:testDebugUnitTest")
+          for name in RecoveryLabSchema5HostTest ReminderDataContractTest; do
+            args+=(--tests "$prefix.$name")
           done
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest "${filters[@]}" -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/scoped-regression.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" "${args[@]}" -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/scoped-regression.log" 2>&1
           rc=$?
           set -e
-          if [ -d app/build/test-results/testDebugUnitTest ]; then
-            cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/scoped-app"
-          fi
+          for module in app diagnostics reminderdata; do
+            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
+              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/scoped-$module"
+            fi
+          done
           export SCOPED_GRADLE_RC="$rc"
           python3 - <<'PY'
           import os, pathlib, re, sys
           sys.path.insert(0,"ci")
           from nde_junit_integrity import read_suite, ReportIntegrityError
-          path=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          expected={"FinalDiagnosticScreensTest":18,"FinalFeedback12IsolationTest":2}
+          reports=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
+          expected={"app":{"DiagnosticSourceAdmissionTest":4,"DiagnosticMaintenanceTest":4,"DiagnosticSafetyGuardTest":4,"DiagnosticSchema5CompatibilityTest":4,"FinalDiagnosticIntegratedTest":3,"FinalDiagnosticJournalRegressionTest":3,"DiagnosticAutomaticBackupsTest":3,"DiagnosticRestoreTest":7,"RecoveryLabBlockingBoundaryTest":2},"diagnostics":{"DiagnosticDatabaseAdmissionTest":4},"reminderdata":{"RecoveryLabSchema5HostTest":7,"ReminderDataContractTest":6}}
           prefix="com.nezabudka.testharness."
-          expected_identities=set()
-          for name,count in expected.items():
-              source=pathlib.Path("app/src/test/java/com/nezabudka/testharness",name+".kt").read_text()
-              methods=re.findall(r"@Test(?:\([^\n]*\))?(?:\s*@Config\([^\n]*\))?\s+fun\s+(\w+)\s*\(",source)
-              if len(methods)!=count or len(set(methods))!=count:
-                  raise SystemExit("Frozen expected test inventory mismatch.")
-              expected_identities.update((prefix+name,method) for method in methods)
-          seen=set()
           results={}
-          for file in sorted((path/"scoped-app").glob("TEST-*.xml")):
-              try:
-                  root,counts=read_suite(file,seen)
-              except ReportIntegrityError:
-                  raise SystemExit("Scoped XML integrity rejected.") from None
-              name=root.get("name","").rsplit(".",1)[-1]
-              if name not in expected or name in results or counts["tests"]!=expected[name]:
-                  raise SystemExit("Unexpected suite or count.")
-              results[name]=counts
-          totals=tuple(sum(v[k] for v in results.values()) for k in ("tests","failures","errors","skipped"))
+          complete=True
+          totals=[0,0,0,0]
+          for module,suites in expected.items():
+              identities=set()
+              for name,count in suites.items():
+                  src=pathlib.Path(module,"src/test/java/com/nezabudka/testharness",name+".kt").read_text()
+                  methods=re.findall(r"@Test(?:\([^\n]*\))?(?:\s*@Config\([^\n]*\))?\s+fun\s+(\w+)\s*\(",src)
+                  if len(methods)!=count or len(set(methods))!=count:
+                      raise SystemExit("Frozen expected test inventory mismatch.")
+                  identities.update((prefix+name,method) for method in methods)
+              seen=set()
+              found={}
+              for f in sorted((reports/("scoped-"+module)).glob("TEST-*.xml")):
+                  try:
+                      root,counts=read_suite(f,seen)
+                  except ReportIntegrityError:
+                      raise SystemExit("Scoped XML integrity rejected.") from None
+                  name=root.get("name","").rsplit(".",1)[-1]
+                  if name not in suites or name in found or counts["tests"]!=suites[name]:
+                      raise SystemExit("Unexpected suite or count.")
+                  found[name]=counts
+              module_counts=[sum(v[k] for v in found.values()) for k in ("tests","failures","errors","skipped")]
+              for i,n in enumerate(module_counts): totals[i]+=n
+              complete=complete and set(found)==set(suites) and seen==identities
+              results[module]=found
+              print("Scoped "+module+" tests=%d failures=%d errors=%d skipped=%d" % tuple(module_counts))
           rc=int(os.environ["SCOPED_GRADLE_RC"])
-          complete=set(results)==set(expected) and seen==expected_identities
-          accepted=complete and rc==0 and totals==(20,0,0,0)
-          (path/"scoped-summary.txt").write_text(repr({"results":results,"totals":totals,"gradle_exit":rc,"complete":complete,"accepted":accepted})+"\n")
-          print("Scoped tests=%d failures=%d errors=%d skipped=%d" % totals)
+          accepted=complete and rc==0 and totals==[51,0,0,0]
+          (reports/"scoped-summary.txt").write_text(repr({"results":results,"totals":totals,"gradle_exit":rc,"complete":complete,"accepted":accepted})+"\n")
+          print("Scoped tests=%d failures=%d errors=%d skipped=%d" % tuple(totals))
           print("Gradle exit=%d complete_expected_scope=%s" % (rc,complete))
-          print("Legacy assertion control accepted=%s" % accepted)
+          print("Recovery safety candidate accepted=%s" % accepted)
           if not accepted:
-              raise SystemExit("Scoped report experiment rejected; encrypted evidence retained.")
+              raise SystemExit("Scoped recovery candidate rejected; encrypted evidence retained.")
           PY
       - name: Verify frozen checkout and no APK
         if: always()
