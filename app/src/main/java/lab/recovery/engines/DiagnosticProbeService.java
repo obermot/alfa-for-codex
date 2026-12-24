@@ -5,6 +5,9 @@ import android.content.Intent;
 import android.os.*;
 import android.os.Process;
 import java.util.concurrent.CountDownLatch;
+import java.io.File;
+import java.io.RandomAccessFile;
+import java.nio.channels.FileLock;
 
 /** Synthetic probe. Main-thread session ownership; only the current Binder owner
  * can issue work or stop it. A dead owner with an unfinished session kills this
@@ -55,14 +58,30 @@ public final class DiagnosticProbeService extends Service {
             Messenger reply=m.replyTo;
             String repairRoot=m.getData().getString("repair_root");
             work.post(()->{
-                respond(reply,DiagnosticSupervisor.STARTED,Process.myPid(),nonce);
-                if(mode==1){Process.killProcess(Process.myPid());return;}
-                if(mode==2){try{new CountDownLatch(1).await();}catch(InterruptedException ignored){}return;}
-                boolean accepted=mode!=3||LabRepairPipeline.run(this,repairRoot);
+                // Worker owns its own OS file lease for the entire critical operation.
+                // Controller death does not release a lease held by a still-living worker.
+                // Only the lab's dedicated worker process participates; no live Room access.
+                int result;
+                try(RandomAccessFile f=new RandomAccessFile(new File(getFilesDir(),"diagnostic-worker.global.lock"),"rw");
+                    FileLock lease=f.getChannel().tryLock()){
+                    if(lease==null){
+                        result=DiagnosticSupervisor.BUSY;
+                    }else{
+                        respond(reply,DiagnosticSupervisor.STARTED,Process.myPid(),nonce);
+                        if(mode==1){Process.killProcess(Process.myPid());return;}
+                        if(mode==2){try{new CountDownLatch(1).await();}catch(InterruptedException ignored){}return;}
+                        boolean accepted=mode!=3||LabRepairPipeline.run(this,repairRoot);
+                        result=accepted?DiagnosticSupervisor.PROBE:DiagnosticSupervisor.REJECTED;
+                    }
+                }catch(Exception e){
+                    android.util.Log.i("RECOVERY_LAB","WATCH_WORKER_LEASE_UNAVAILABLE "+e.getClass().getSimpleName());
+                    result=DiagnosticSupervisor.BUSY;
+                }
+                final int outcome=result;
                 main.post(()->{
                     if(!owns(reply))return;
                     clearOwner();
-                    respond(reply,accepted?DiagnosticSupervisor.PROBE:DiagnosticSupervisor.REJECTED,Process.myPid(),nonce);
+                    respond(reply,outcome,Process.myPid(),nonce);
                 });
             });
             return true;

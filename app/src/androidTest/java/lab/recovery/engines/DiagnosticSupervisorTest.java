@@ -103,6 +103,35 @@ public class DiagnosticSupervisorTest {
             android.util.Log.i("RECOVERY_LAB","WATCH_ACTIVE_RESTART old_controller="+killed[0]+" new_controller="+resumed[1]+" old_worker="+killed[2]+" new_worker="+resumed[3]+" charged="+resumed[2]);
         }finally{scheduler.cancel(DiagnosticWatchJob.ACTIVE_CRASH_ID);}
     }
+    @Test public void workerLeaseBlocksOtherProcessBeforeWork()throws Exception{
+        File d=dir();
+        File workerLock=new File(ctx.getFilesDir(),"diagnostic-worker.global.lock");
+        try(RandomAccessFile f=new RandomAccessFile(workerLock,"rw");FileLock lease=f.getChannel().lock()){
+            assertEquals(DiagnosticSupervisor.Outcome.UNCONFIRMED,
+                supervisor(d).runWithHooks(count->{},pid->{throw new AssertionError("work started despite foreign lease");},0));
+        }
+        assertEquals(DiagnosticSupervisor.Outcome.HEALTHY,supervisor(d).run(0));
+    }
+    @Test public void workerLeaseHeldDuringHangAndReleasedAfterConfirmedDeath()throws Exception{
+        File d=dir();
+        File workerLock=new File(ctx.getFilesDir(),"diagnostic-worker.global.lock");
+        int[] starts={0};
+        DiagnosticSupervisor.Outcome result=supervisor(d).runWithHooks(count->{},pid->{
+            // Only assert while the first worker is hanging; a healthy fast worker can finish
+            // before the controller receives STARTED.
+            if(++starts[0]==1){
+                try(RandomAccessFile f=new RandomAccessFile(workerLock,"rw")){
+                    FileLock competing=f.getChannel().tryLock();
+                    if(competing!=null){competing.release();throw new AssertionError("worker did not own lease");}
+                }
+            }
+        },2,0);
+        assertEquals(DiagnosticSupervisor.Outcome.HEALTHY,result);
+        assertEquals(2,starts[0]);
+        try(RandomAccessFile f=new RandomAccessFile(workerLock,"rw");FileLock lease=f.getChannel().tryLock()){
+            assertNotNull("worker lease must be released after actual termination/healthy completion",lease);
+        }
+    }
     @Test public void osScheduledIndependentController()throws Exception{
         File dir=new File(ctx.getFilesDir(),"watch-job"), receipt=new File(dir,"receipt");
         ctx.getSystemService(JobScheduler.class).cancel(DiagnosticWatchJob.ID);

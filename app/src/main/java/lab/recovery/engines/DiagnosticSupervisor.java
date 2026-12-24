@@ -102,13 +102,14 @@ public final class DiagnosticSupervisor {
         CountDownLatch connected=new CountDownLatch(1),dead=new CountDownLatch(1);
         AtomicReference<IBinder> peer=new AtomicReference<>();
         AtomicReference<Exception> bindError=new AtomicReference<>();
+        IBinder.DeathRecipient deathRecipient=dead::countDown;
         HandlerThread replies=new HandlerThread("supervisor-replies");replies.start();
         LinkedBlockingQueue<int[]> messages=new LinkedBlockingQueue<>();
         Messenger inbox=new Messenger(new Handler(replies.getLooper(),m->{messages.offer(new int[]{m.what,m.arg1,m.arg2});return true;}));
         ServiceConnection conn=new ServiceConnection(){
             public void onServiceConnected(ComponentName n,IBinder b){
                 if(!peer.compareAndSet(null,b))return;
-                try{b.linkToDeath(dead::countDown,0);}catch(RemoteException e){dead.countDown();bindError.set(e);}
+                try{b.linkToDeath(deathRecipient,0);}catch(RemoteException e){dead.countDown();bindError.set(e);}
                 finally{connected.countDown();}
             }
             public void onServiceDisconnected(ComponentName n){}
@@ -132,6 +133,10 @@ public final class DiagnosticSupervisor {
             if(repairRoot!=null){Bundle data=new Bundle();data.putString("repair_root",repairRoot.getAbsolutePath());p.setData(data);}
             try{remote.send(p);}catch(RemoteException e){return dead.await(timeout,TimeUnit.MILLISECONDS)?Attempt.DEAD:Attempt.UNCONFIRMED;}
             int[] entry=waitMessage(messages,STARTED,token,dead);
+            if(entry!=null&&entry[0]==BUSY&&entry[1]==pid){
+                android.util.Log.i("RECOVERY_LAB","WATCH_WORKER_LEASE_BUSY pid="+pid);
+                return Attempt.UNCONFIRMED;
+            }
             if(entry!=null&&entry[1]==pid)started.afterStarted(pid);
             // STARTED is required evidence of actual work before accepting a successful result.
             int[] answer=entry==null||entry[1]!=pid?null:waitMessage(messages,PROBE,token,dead);
@@ -150,6 +155,8 @@ public final class DiagnosticSupervisor {
             return Attempt.DEAD;
         }finally{
             if(bound)ctx.unbindService(conn);
+            IBinder previous=peer.get();
+            if(previous!=null)try{previous.unlinkToDeath(deathRecipient,0);}catch(java.util.NoSuchElementException ignored){}
             replies.quitSafely();
         }
     }
@@ -157,7 +164,7 @@ public final class DiagnosticSupervisor {
         long end=SystemClock.elapsedRealtime()+timeout;
         while(dead.getCount()!=0&&SystemClock.elapsedRealtime()<end){
             int[] r=q.poll(Math.min(50,Math.max(1,end-SystemClock.elapsedRealtime())),TimeUnit.MILLISECONDS);
-            if(r!=null&&(r[0]==what||(what==PROBE&&r[0]==REJECTED))&&r[2]==nonce)return r;
+            if(r!=null&&(r[0]==what||(what==PROBE&&r[0]==REJECTED)||(what==STARTED&&r[0]==BUSY))&&r[2]==nonce)return r;
         }
         return null;
     }

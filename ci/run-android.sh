@@ -3,8 +3,8 @@ set -u
 api="${1:-30}"
 adb logcat -c
 args=()
-if [[ "$api" != 30 ]]; then
-  args+=("-Pandroid.testInstrumentationRunnerArguments.class=lab.recovery.engines.PreservationTest,lab.recovery.engines.ClosedGateTest,lab.recovery.engines.EvolutionRoomTest")
+if [[ "$api" == 26 ]]; then
+  args+=("-Pandroid.testInstrumentationRunnerArguments.class=lab.recovery.engines.PreservationTest,lab.recovery.engines.ClosedGateTest,lab.recovery.engines.EvolutionRoomTest,lab.recovery.engines.DiagnosticSupervisorTest")
 fi
 gradle --no-daemon :app:connectedDebugAndroidTest "${args[@]}"
 result=$?

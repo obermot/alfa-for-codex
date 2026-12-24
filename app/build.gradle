@@ -1,11 +1,11 @@
-plugins { id 'com.android.application' version '8.7.3' }
+plugins { id 'com.android.application' version '8.13.2' }
 android {
     namespace 'lab.recovery.engines'
-    compileSdk 35
+    compileSdk 36
     defaultConfig {
         applicationId 'lab.recovery.engines'
         minSdk 26
-        targetSdk 30
+        targetSdk 36
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 }
