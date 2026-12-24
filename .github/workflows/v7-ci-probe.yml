@@ -1,4 +1,4 @@
-name: 031 recovery exact-inventory full regression and runtime license evidence - no APK
+name: 031 recovery reference7 exact regression, structural checks and license evidence - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 4cbf9b1bdbc88cd9e7be07619ec30a0068d989b0
+      SOURCE_SHA: 59b33af7c8f46cfe1c1ca15648085561fb31827e
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,10 +133,32 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 4cbf9b1bdbc88cd9e7be07619ec30a0068d989b0
+          ref: 59b33af7c8f46cfe1c1ca15648085561fb31827e
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
-          persist-credentials: false
+          persist-credentials: true
           fetch-depth: 1
+      - name: Admit exact historical commit objects without changing checkout
+        id: history
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/v7-reports"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          (
+            count=0
+            for sha in 02df06506f40a2fab2abb4cc8bfddcbd115c18f2 03032f6ec387766ffc8c9dff33b2e06a6fe1a620 035233f195d7315882804dd38f27901b98213bbe 04614ccb817f492efe0362e1b66ecff4e2687479 052f9480920b7e125c9af785b683178e2dc85fb5 07b09da71c82b5353a9efd0c7ecb5e5045c33c54 09fdb908947f7bd0c82d1ce6439833e0fc97b7c9 0b6d0b3c090ba5a5707465b213be38bd19aee6a2 0f2636ef066a6045ae82e78cbcaf1a3bbe3c2953 17df6e3c34512dd361ca00f968e6ead3f8d59749 220112ea2642e189a8c1d622ab03f1bcc0d10be3 45f66d799629219a50a485ac87451bbb0f52a66b 48dc8d01a4dd4a87e881e0741e6d6ff4c7f5215a 5aa90d9e9ce47aeee1bb16dd305382c78ffa3356 5e74acf7f8385847f009201e2a3745d0278ccb0f 61208c525d864023d8f8d14dd81bed94ecae7c98 6687266a7730a7d0e925de1fe86977d6394e79c4 7059801a94cec98cd18c17a7ee6a9cdef50b9e49 7361b75c912f8308cc3745e3724f3c77275570c0 7ec4f9560bd2f0439498e78a2cab29f0a9b00ea7 86d7cbb5b3631dfcb414654593aacf1418981140 8e8cefe14ccd53567638161930e122669f4dbb02 90685a5e9ec116d5b9a276deb875b1c17272afc8 90a0f6f285f5f1946e640c7882754e5a68dae058 9440bd9a0adb36ff4dc7a39a099fc5b620fc0def 98024e39141d2aa44d8b3cb16b4d9392072e4873 98f9b8f596f4b8ca8db2ae2819928a2a3b6a5197 9aab1410903a5f5e229b26dd3ad07c064042046b 9d4f9f2e6a6f261d20008c9ad971510fac838900 a4942ac4ac0fae506d2abdf8ffdedc674edd162f a8244947bbc2c7c4175c036afd796af4c9ce1687 af30b95fdb87c6abf5376aa5803b871c75652cff afaada13e151ec1c71fb39f8665d999c1da11b69 bd3e1a9e0884b9b8c10992adc7788bf06980a8dc d1476ffbe7749b030405043adebb77c0a21e8607 d5cd157daba534c40e7898aa33072653bf6d279f d7524ea4ea939c8abff22ab8bf9d8741ed3a3106 dd0dd18ff49dfa1b1c01bde1181a3cbb73a488ce e0139baed9e9502ef59a742a1f1157f73774cb33 ecbe0710135cf39be24057f4df8d1468198c315a ed375cc1bb4f8f5d764ee32ab8e7d0ec056f55bb f1827c6f160a2a637645fe347d5a554ca25d3cf0 f44898864742b12850051efb69276f7720a33ebe f7aff3e5141278b32187af2d41f5e82fbf2cb040 f8b6eeeff4149c1fe0cffd9c24eae0249e80e64c 4cbf9b1bdbc88cd9e7be07619ec30a0068d989b0; do
+              if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
+                git -c protocol.version=2 fetch --no-tags --depth=1 origin "$sha"
+              fi
+              git cat-file -e "$sha^{commit}"
+              count=$((count+1))
+            done
+            printf 'Admitted historical commits: %s\n' "$count"
+          ) >"$RUNNER_TEMP/v7-reports/history-admission.log" 2>&1 || { echo "Historical object admission failed; details encrypted."; exit 1; }
+          # Drop checkout authentication immediately after the last history fetch.
+          git config --local --get-regexp 'http\..*\.extraheader' | cut -d' ' -f1 | while IFS= read -r key; do git config --local --unset-all "$key"; done || true
+          echo "Required pinned historical commits admitted."
       - name: Prepare isolated toolchain
         shell: bash
         run: |
@@ -217,7 +239,7 @@ jobs:
                   }
               }
           }
-          // Only the two pinned Robolectric SDK coordinates use the official Maven Central mirror.
+          // Only the two pinned Robolectric SDKs and the demonstrated 429 native test artifact use the official Maven Central mirror.
           // All other dependency resolution remains unchanged.
           gradle.settingsEvaluated { settings ->
               settings.dependencyResolutionManagement.repositories {
@@ -231,6 +253,7 @@ jobs:
                       filter {
                           includeVersion('org.robolectric', 'android-all-instrumented', '9-robolectric-4913185-2-i7')
                           includeVersion('org.robolectric', 'android-all-instrumented', '15-robolectric-12650502-i7')
+                          includeVersion('org.robolectric', 'nativeruntime-dist-compat', '1.0.16')
                       }
                   }
               }
@@ -248,6 +271,31 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
+      - name: Run independent reference and contract-map checks
+        id: structural
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1
+          status=0
+          run_check() {
+            local name="$1"
+            shift
+            if "$@" >"$RUNNER_TEMP/v7-reports/$name.log" 2>&1; then
+              echo "$name PASS"
+            else
+              echo "$name FAIL; details encrypted."
+              status=1
+            fi
+          }
+          run_check nde-map-node node ci/nde_sync_contract_map.js --check
+          run_check nde-map-js-tests node ci/test_nde_sync_contract_map.js
+          run_check nde-map-cli-tests python3 -m unittest discover -s ci -p test_nde_sync_contract_map_cli.py
+          run_check nde-work-base python3 ci/work_base_check.py --structure-only
+          run_check nde-reference-index python3 ci/dynamic_reference_check.py
+          exit "$status"
       - name: Verify NDE evidence gate positive and negative controls
         id: evidencegate
         shell: bash
@@ -343,6 +391,8 @@ jobs:
           echo "Frozen source verified; no APK generated."
           test "${{ steps.integrity.outcome }}" = success
           test "${{ steps.derived.outcome }}" = success
+          test "${{ steps.history.outcome }}" = success
+          test "${{ steps.structural.outcome }}" = success
           test "${{ steps.evidencegate.outcome }}" = success
           test "${{ steps.full.outcome }}" = success
           test "${{ steps.lint.outcome }}" = success
