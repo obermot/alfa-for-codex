@@ -35,3 +35,6 @@ Four real process-death tests at PREPARED, IN_TRANSACTION, COMMITTED and RESOLVE
 
 ## Checkpoint 18 evidence update
 Checked source commit b3fcb7860c225cebd2ca15f335e2596368f0e57f; run https://github.com/obermot/alfa-for-codex/actions/runs/51666937183 ; Android job 159709586728 51/51, SQLite 159709587234 success. Real process death during witness PREPARED and IN_TRANSACTION reconciled before state; COMMITTED and RESOLVED reconciled after state. This is verified for the synthetic transaction, not every product mutation. No application changes. Separate resource-only job scheduled by this checkpoint; application and test source unchanged, no redundant regression run.
+
+## Checkpoint 19 resource results
+VERIFIED resource archive sizes only, see RESOURCE_EVIDENCE.md. License gate remains BLOCKED for new library inclusion, so no new dependency is selected for first integration. Runtime measurements and product regression remain NOT_RUN. Research evidence package delivered as candidate, not product acceptance. No claim of full NDE compliance or production readiness.

@@ -21,3 +21,6 @@ Resource-only job inventories resolved AAR and laboratory APK bytes, hashes, ABI
 
 ## Remaining handoff items
 Read actual resource-only results. Record known costs and select minimal candidates, with explicit rejected/deferred mechanisms. Prepare scoped private integration plan tied to actual checked product revision and existing test IDs; no modifications to app in this branch. Confirm release/device matrix and authorization boundaries. Research handoff is distinct from production acceptance.
+
+## Checkpoint 19 selected integration package
+Resource inventory completed, see RESOURCE_EVIDENCE.md. Prioritize native Android/Room protection and reuse the existing diagnostic generation/operation control. WCDB and whole-database witness remain reserve research only. No user database auto-replacement or production migration authorized. First implement and test separately using actual schema and existing contracts; no APK distribution before the project's mandatory gates and owner approval. Rollback is a code change in an isolated branch only, not reverting user data to an old snapshot. Main application unchanged.
