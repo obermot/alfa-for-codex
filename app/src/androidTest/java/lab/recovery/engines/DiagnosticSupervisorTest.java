@@ -189,7 +189,11 @@ public class DiagnosticSupervisorTest {
             // sees an already verified healthy state; do not silently reset the expected count.
             // A receipt means this run is unsuitable as evidence of the event fallback.
             assertFalse("OS recovered before the test event; no fallback evidence",new File(d,"receipt").exists());
-            assertEquals(DiagnosticSupervisor.Outcome.HEALTHY,supervisor(d).runWithHooks(
+            // An allowed lifecycle event may arrive while Android is still recreating
+            // the dead service. Admit a connection for up to 15s, but preserve the
+            // original 3.5s execution and termination-confirmation budgets.
+            DiagnosticSupervisor eventSupervisor=new DiagnosticSupervisor(ctx,d,3,3500,15000);
+            assertEquals(DiagnosticSupervisor.Outcome.HEALTHY,eventSupervisor.runWithHooks(
                 n->charge[0]=n,pid->worker[0]=pid,0));
             assertEquals("persistent attempt budget must be retained",2,charge[0]);
             assertNotEquals("worker must be replaced",Integer.parseInt(killed[2]),worker[0]);

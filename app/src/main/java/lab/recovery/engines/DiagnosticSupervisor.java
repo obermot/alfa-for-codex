@@ -21,11 +21,17 @@ public final class DiagnosticSupervisor {
     private final File root;
     private final int limit;
     private final long timeout;
+    private final long connectTimeout;
     private final AtomicFile state;
     private final AtomicInteger nonces=new AtomicInteger();
     public DiagnosticSupervisor(Context ctx,File root,int limit,long timeout)throws IOException{
-        this.ctx=ctx.getApplicationContext();this.root=root;this.limit=limit;this.timeout=timeout;
-        if(limit<1||timeout<100)throw new IllegalArgumentException("bounds");
+        this(ctx,root,limit,timeout,timeout);
+    }
+    /** Connection admission can be delayed by Android service restart/backoff, independently
+     * of actual work. Never extend the execution/STOP budget to wait for a new connection. */
+    DiagnosticSupervisor(Context ctx,File root,int limit,long timeout,long connectTimeout)throws IOException{
+        this.ctx=ctx.getApplicationContext();this.root=root;this.limit=limit;this.timeout=timeout;this.connectTimeout=connectTimeout;
+        if(limit<1||timeout<100||connectTimeout<100)throw new IllegalArgumentException("bounds");
         if(!root.isDirectory()&&!root.mkdirs())throw new IOException("state dir");
         state=new AtomicFile(new File(root,"attempts"));
     }
@@ -106,28 +112,49 @@ public final class DiagnosticSupervisor {
         HandlerThread replies=new HandlerThread("supervisor-replies");replies.start();
         LinkedBlockingQueue<int[]> messages=new LinkedBlockingQueue<>();
         Messenger inbox=new Messenger(new Handler(replies.getLooper(),m->{messages.offer(new int[]{m.what,m.arg1,m.arg2});return true;}));
+        Object connectionGuard=new Object();
+        boolean[] retired={false};
         ServiceConnection conn=new ServiceConnection(){
             public void onServiceConnected(ComponentName n,IBinder b){
-                if(!peer.compareAndSet(null,b))return;
-                try{b.linkToDeath(deathRecipient,0);}catch(RemoteException e){dead.countDown();bindError.set(e);}
-                finally{connected.countDown();}
+                synchronized(connectionGuard){
+                    if(retired[0]||!peer.compareAndSet(null,b))return;
+                    try{b.linkToDeath(deathRecipient,0);}catch(RemoteException e){dead.countDown();bindError.set(e);}
+                    finally{connected.countDown();}
+                }
             }
-            public void onServiceDisconnected(ComponentName n){}
+            public void onServiceDisconnected(ComponentName n){
+                android.util.Log.i("RECOVERY_LAB","WATCH_BIND_DISCONNECTED");
+            }
+            public void onBindingDied(ComponentName n){
+                // Not proof of the worker's actual death. Require Binder death or new admission.
+                android.util.Log.i("RECOVERY_LAB","WATCH_BINDING_DIED");
+                connected.countDown();
+            }
             public void onNullBinding(ComponentName n){connected.countDown();}
         };
         boolean bound=false;
         try{
             bound=ctx.bindService(new Intent(ctx,DiagnosticProbeService.class),conn,Context.BIND_AUTO_CREATE);
-            if(!bound||!connected.await(timeout,TimeUnit.MILLISECONDS)||peer.get()==null)return Attempt.UNCONFIRMED;
+            if(!bound){
+                android.util.Log.i("RECOVERY_LAB","WATCH_UNCONFIRMED bind_refused");return Attempt.UNCONFIRMED;
+            }
+            if(!connected.await(connectTimeout,TimeUnit.MILLISECONDS)||peer.get()==null){
+                android.util.Log.i("RECOVERY_LAB","WATCH_UNCONFIRMED connect_missing budget="+connectTimeout);return Attempt.UNCONFIRMED;
+            }
             if(bindError.get()!=null)return dead.getCount()==0?Attempt.DEAD:Attempt.UNCONFIRMED;
             Messenger remote=new Messenger(peer.get());
             int nonce=nonces.incrementAndGet();
             Message hello=Message.obtain(null,HELLO,nonce,0);hello.replyTo=inbox;
             try{remote.send(hello);}catch(RemoteException e){return dead.await(timeout,TimeUnit.MILLISECONDS)?Attempt.DEAD:Attempt.UNCONFIRMED;}
             int[] greeting=waitMessage(messages,HELLO,nonce,dead);
-            if(greeting==null)return dead.getCount()==0?Attempt.DEAD:Attempt.UNCONFIRMED;
+            if(greeting==null){
+                android.util.Log.i("RECOVERY_LAB","WATCH_UNCONFIRMED greeting_missing dead="+(dead.getCount()==0));
+                return dead.getCount()==0?Attempt.DEAD:Attempt.UNCONFIRMED;
+            }
             int pid=greeting[1];
-            if(pid<=0||pid==android.os.Process.myPid())return Attempt.UNCONFIRMED;
+            if(pid<=0||pid==android.os.Process.myPid()){
+                android.util.Log.i("RECOVERY_LAB","WATCH_UNCONFIRMED greeting_identity");return Attempt.UNCONFIRMED;
+            }
             int token=nonces.incrementAndGet();
             Message p=Message.obtain(null,PROBE,mode,token);p.replyTo=inbox;
             if(repairRoot!=null){Bundle data=new Bundle();data.putString("repair_root",repairRoot.getAbsolutePath());p.setData(data);}
@@ -149,15 +176,19 @@ public final class DiagnosticSupervisor {
                 // Never kill a guessed PID or start an overlapping replacement.
                 // A stopped/unresponsive control plane is not proof of worker death.
                 try{Message stop=Message.obtain(null,STOP);stop.replyTo=inbox;remote.send(stop);}catch(RemoteException ignored){}
-                if(!dead.await(timeout,TimeUnit.MILLISECONDS))return Attempt.UNCONFIRMED;
+                if(!dead.await(timeout,TimeUnit.MILLISECONDS)){
+                    android.util.Log.i("RECOVERY_LAB","WATCH_UNCONFIRMED stop_death_missing");return Attempt.UNCONFIRMED;
+                }
             }
             android.util.Log.i("RECOVERY_LAB","WATCHDOG confirmed worker death pid="+pid+" mode="+mode);
             return Attempt.DEAD;
         }finally{
-            if(bound)ctx.unbindService(conn);
-            IBinder previous=peer.get();
-            if(previous!=null)try{previous.unlinkToDeath(deathRecipient,0);}catch(java.util.NoSuchElementException ignored){}
-            replies.quitSafely();
+            synchronized(connectionGuard){
+                retired[0]=true;
+                IBinder previous=peer.get();
+                if(previous!=null)try{previous.unlinkToDeath(deathRecipient,0);}catch(java.util.NoSuchElementException ignored){}
+            }
+            try{if(bound)ctx.unbindService(conn);}finally{replies.quitSafely();}
         }
     }
     private int[] waitMessage(LinkedBlockingQueue<int[]> q,int what,int nonce,CountDownLatch dead)throws InterruptedException{
