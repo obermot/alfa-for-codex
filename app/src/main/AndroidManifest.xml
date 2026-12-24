@@ -1,1 +1,1 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="Recovery lab" android:allowBackup="false"/></manifest>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="Recovery lab" android:allowBackup="false"><service android:name=".PublicationFaultService" android:exported="false" android:process=":publication_fault"/></application></manifest>

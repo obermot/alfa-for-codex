@@ -39,8 +39,8 @@ public final class GenerationStore {
         return hex.toString();
     }
     private static void syncDir(File dir)throws Exception{
-        FileDescriptor fd=Os.open(dir.getAbsolutePath(),OsConstants.O_RDONLY|OsConstants.O_DIRECTORY,0);
-        try{Os.fsync(fd);}finally{Os.close(fd);}
+        FileDescriptor fd=Os.open(dir.getAbsolutePath(),OsConstants.O_RDONLY,0);
+        try{if(!OsConstants.S_ISDIR(Os.fstat(fd).st_mode))throw new IOException("not directory");Os.fsync(fd);}finally{Os.close(fd);}
     }
     public File active()throws Exception{
         File p=new File(root,"active");
