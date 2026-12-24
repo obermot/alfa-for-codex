@@ -1,4 +1,4 @@
-name: 031 independent memo and IME UI regression - no APK
+name: 031 integrated report privacy and About regression - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: c360f75f69f9475f0eac139ae08f5ae57a6d2cf4
+      SOURCE_SHA: 89c19b0de8e7baa8b3ceffabdf7d375c7e4efa32
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: c360f75f69f9475f0eac139ae08f5ae57a6d2cf4
+          ref: 89c19b0de8e7baa8b3ceffabdf7d375c7e4efa32
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -219,7 +219,7 @@ jobs:
           }
           GRADLE
           echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
-      - name: Verify independent memo and IME UI regression
+      - name: Verify integrated report privacy and About regression
         id: scoped
         continue-on-error: true
         shell: bash
@@ -228,7 +228,7 @@ jobs:
           umask 077
           prefix=com.nezabudka.testharness
           filters=()
-          for name in FinalMixedMemoUiTest FinalMemoLinkUiTest FinalOnboardImeMotionUiTest FinalImeMotionUiTest FinalOwner030UiTest FinalImeGeometryTest FinalImeMotionGeometryTest; do
+          for name in FinalTechnicalReportTransferTest FinalDiagnosticCaptureSafetyTest FinalDiagnosticReportUiTest FinalVoiceOptionsUiTest FinalDiagnosticV7UiTest FinalAboutV7UiTest FinalDiagnosticCentreExportTest FinalDiagnosticMicrophoneCaptureTest FinalDiagnosticInsightsTest FinalDiagnosticJournalRegressionTest; do
             filters+=(--tests "$prefix.$name")
           done
           set +e
@@ -244,12 +244,12 @@ jobs:
           sys.path.insert(0,"ci")
           from nde_junit_integrity import read_suite, ReportIntegrityError
           path=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
-          expected={"FinalMixedMemoUiTest":16,"FinalMemoLinkUiTest":6,"FinalOnboardImeMotionUiTest":2,"FinalImeMotionUiTest":2,"FinalOwner030UiTest":7,"FinalImeGeometryTest":12,"FinalImeMotionGeometryTest":2}
+          expected={"FinalTechnicalReportTransferTest":5,"FinalDiagnosticCaptureSafetyTest":5,"FinalDiagnosticReportUiTest":2,"FinalVoiceOptionsUiTest":9,"FinalDiagnosticV7UiTest":14,"FinalAboutV7UiTest":7,"FinalDiagnosticCentreExportTest":12,"FinalDiagnosticMicrophoneCaptureTest":7,"FinalDiagnosticInsightsTest":16,"FinalDiagnosticJournalRegressionTest":2}
           prefix="com.nezabudka.testharness."
           expected_identities=set()
           for name,count in expected.items():
               source=pathlib.Path("app/src/test/java/com/nezabudka/testharness",name+".kt").read_text()
-              methods=re.findall(r"@Test(?:\s*@Config\([^\n]*\))?\s+fun\s+(\w+)\s*\(",source)
+              methods=re.findall(r"@Test(?:\([^\n]*\))?(?:\s*@Config\([^\n]*\))?\s+fun\s+(\w+)\s*\(",source)
               if len(methods)!=count or len(set(methods))!=count:
                   raise SystemExit("Frozen expected test inventory mismatch.")
               expected_identities.update((prefix+name,method) for method in methods)
@@ -267,13 +267,13 @@ jobs:
           totals=tuple(sum(v[k] for v in results.values()) for k in ("tests","failures","errors","skipped"))
           rc=int(os.environ["SCOPED_GRADLE_RC"])
           complete=set(results)==set(expected) and seen==expected_identities
-          accepted=complete and rc==0 and totals==(47,0,0,0)
+          accepted=complete and rc==0 and totals==(79,0,0,0)
           (path/"scoped-summary.txt").write_text(repr({"results":results,"totals":totals,"gradle_exit":rc,"complete":complete,"accepted":accepted})+"\n")
           print("Scoped tests=%d failures=%d errors=%d skipped=%d" % totals)
           print("Gradle exit=%d complete_expected_scope=%s" % (rc,complete))
-          print("Independent UI control accepted=%s" % accepted)
+          print("Integrated report control accepted=%s" % accepted)
           if not accepted:
-              raise SystemExit("Scoped UI experiment rejected; encrypted evidence retained.")
+              raise SystemExit("Scoped report experiment rejected; encrypted evidence retained.")
           PY
       - name: Verify frozen checkout and no APK
         if: always()
