@@ -1,4 +1,4 @@
-name: 031 exact-inventory full verification - no APK
+name: 031 backup admission negative and positive scoped controls - no APK
 on:
   push:
     branches:
@@ -15,8 +15,17 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: candidate
+            source: 5252752e174c6f8eafb2b93db27557e4c2a66178
+          - mode: negative-control
+            source: 6f417293903149a31ea568b2e6fd532d1b26452b
     env:
-      SOURCE_SHA: c150c7db5aa320fb8bbf2518fd94924b8a580ae8
+      SOURCE_SHA: ${{ matrix.source }}
+      BACKUP_CONTROL_MODE: ${{ matrix.mode }}
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +142,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: c150c7db5aa320fb8bbf2518fd94924b8a580ae8
+          ref: ${{ matrix.source }}
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -219,70 +228,79 @@ jobs:
           }
           GRADLE
           echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
-      - name: Verify NDE evidence gate positive and negative controls
-        id: evidencegate
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          (cd ci && python3 -m unittest -v test_nde_junit_integrity test_v7_regression_diagnostics) >"$RUNNER_TEMP/v7-reports/evidence-gate-self-tests.log" 2>&1 || { echo "Evidence gate self-tests failed; encrypted report retained."; exit 1; }
-          grep -Eq '^Ran 22 tests in ' "$RUNNER_TEMP/v7-reports/evidence-gate-self-tests.log"
-          echo "Evidence gate: 22 self-tests passed."
-      - name: Full original regression in three modules
-        id: full
+      - name: Verify scoped backup controls
+        id: scoped
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/current-ru-light-captures"
-          export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
-          export NEZ_UI_THEME=light
-          export NEZ_UI_LANGUAGE=ru
-          mkdir -p "$NEZ_V7_CAPTURE_DIR" "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
+          prefix=com.nezabudka.testharness
+          filters=(--tests "$prefix.DiagnosticAutomaticBackupsTest")
+          if [ "$BACKUP_CONTROL_MODE" = candidate ]; then
+            for name in DiagnosticRestoreTest FinalBackupArchiveTest FinalDiagnosticBoundaryLateResultTest FinalDiagnosticHostChecksTest FinalDiagnosticRuntimeTest; do
+              filters+=(--tests "$prefix.$name")
+            done
+          elif [ "$BACKUP_CONTROL_MODE" != negative-control ]; then
+            echo "Unexpected experiment mode."; exit 1
+          fi
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest "${filters[@]}" -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/scoped-regression.log" 2>&1
           rc=$?
           set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
-            fi
-          done
-          printf '%s\n' 'RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE' >"$RUNNER_TEMP/v7-reports/visual-mode.txt"
-          set +e
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc" --expected-inventory docs/feedback-0.1.31/nde-voice-pilot-20261224/EXPECTED_TEST_INVENTORY_RECHECK.json >"$RUNNER_TEMP/v7-reports/full-summary.log" 2>&1
-          summary_rc=$?
-          set -e
-          # Public log: fixed aggregate counts and numeric locators only, never raw errors.
-          grep -E '^Full regression counts: (app|diagnostics|reminderdata) \{.tests.: [0-9]+, .failures.: [0-9]+, .errors.: [0-9]+, .skipped.: [0-9]+\}$|^Failure locator: (app|diagnostics|reminderdata) [0-9]+ [0-9]+ [0-9]+ [A-Z_]+$|^Full regression total: [0-9]+$|^Gradle exit: [0-9]+$' "$RUNNER_TEMP/v7-reports/full-summary.log" || true
-          grep -E '^Expected inventory: (app|diagnostics|reminderdata) (MATCH|MISMATCH)$|^Report integrity: (app|diagnostics|reminderdata) [A-Z_]+$' "$RUNNER_TEMP/v7-reports/full-summary.log" || true
-          test "$summary_rc" -eq 0 || { echo "Full regression blocked; encrypted evidence retained."; exit 1; }
-          # Exact suite counts from the previous verified baseline plus two new unit tests.
-          # Keep details in encrypted evidence; fail closed if discovery changes.
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/scoped-app"
+          fi
+          export SCOPED_GRADLE_RC="$rc"
           python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          log=Path(os.environ["RUNNER_TEMP"],"v7-reports","full-summary.log").read_text()
-          expected={"app":1600,"diagnostics":6,"reminderdata":6}
-          for module,count in expected.items():
-              pattern=rf"^Full regression counts: {module} \{{'tests': {count}, 'failures': 0, 'errors': 0, 'skipped': 0\}}$"
-              if len(re.findall(pattern,log,re.M)) != 1:
-                  raise SystemExit("Exact module count gate failed; see encrypted report.")
-          if len(re.findall(r"^Full regression total: 1612$",log,re.M)) != 1:
-              raise SystemExit("Exact total count gate failed; see encrypted report.")
-          print("Exact expected module and total counts confirmed.")
+          import os, pathlib, re, sys
+          sys.path.insert(0,"ci")
+          from nde_junit_integrity import read_suite, ReportIntegrityError
+          path=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
+          mode=os.environ["BACKUP_CONTROL_MODE"]
+          expected={"DiagnosticAutomaticBackupsTest":7}
+          if mode=="candidate":
+              expected.update({"DiagnosticRestoreTest":7,"FinalBackupArchiveTest":6,"FinalDiagnosticBoundaryLateResultTest":5,"FinalDiagnosticHostChecksTest":10,"FinalDiagnosticRuntimeTest":13})
+          prefix="com.nezabudka.testharness."
+          expected_identities=set()
+          for name,count in expected.items():
+              source=pathlib.Path("app/src/test/java/com/nezabudka/testharness",name+".kt").read_text()
+              methods=re.findall(r"@Test\s+fun\s+(\w+)\s*\(",source)
+              if len(methods)!=count or len(set(methods))!=count:
+                  raise SystemExit("Frozen expected test inventory mismatch.")
+              expected_identities.update((prefix+name,method) for method in methods)
+          seen=set()
+          results={}
+          failure_markers={}
+          for file in sorted((path/"scoped-app").glob("TEST-*.xml")):
+              try:
+                  root,counts=read_suite(file,seen)
+              except ReportIntegrityError:
+                  raise SystemExit("Scoped XML integrity rejected.") from None
+              name=root.get("name","").rsplit(".",1)[-1]
+              if name not in expected or name in results or counts["tests"]!=expected[name]:
+                  raise SystemExit("Unexpected suite or count.")
+              results[name]=counts
+              for case in root.findall("testcase"):
+                  failure=case.find("failure")
+                  if failure is not None:
+                      failure_markers[(case.get("classname"),case.get("name"))]=(failure.get("type",""),failure.get("message","")+" "+(failure.text or ""))
+          totals=tuple(sum(v[k] for v in results.values()) for k in ("tests","failures","errors","skipped"))
+          rc=int(os.environ["SCOPED_GRADLE_RC"])
+          complete=set(results)==set(expected) and seen==expected_identities
+          expected_failures={
+              (prefix+"DiagnosticAutomaticBackupsTest","busyWriterDoesNotReserveFirstAttemptAndNextEventCreatesArchive"):"Busy writer must defer, not report a storage failure",
+              (prefix+"DiagnosticAutomaticBackupsTest","busyWriterPreservesExpiredAttemptTimestampExactly"):"Writer still busy",
+          }
+          negative_match=(set(failure_markers)==set(expected_failures) and all("AssertionError" in failure_markers[k][0] and marker in failure_markers[k][1] for k,marker in expected_failures.items()))
+          accepted=complete and ((mode=="candidate" and rc==0 and totals==(48,0,0,0)) or (mode=="negative-control" and rc!=0 and totals==(7,2,0,0) and negative_match))
+          (path/"scoped-summary.txt").write_text(repr({"mode":mode,"results":results,"totals":totals,"gradle_exit":rc,"complete":complete,"expected_negative_assertions_match":negative_match,"accepted":accepted})+"\n")
+          print("Scoped tests=%d failures=%d errors=%d skipped=%d" % totals)
+          print("Gradle exit=%d complete_expected_scope=%s" % (rc,complete))
+          print("Control accepted=%s mode=%s" % (accepted,mode))
+          if not accepted:
+              raise SystemExit("Scoped experiment rejected; encrypted evidence retained.")
           PY
-          echo "Full regression passed in record mode; visual acceptance remains separate."
-      - name: Lint three modules without APK
-        id: lint
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint blocked; encrypted evidence retained."; exit 1; }
-          echo "Lint passed."
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
@@ -297,9 +315,7 @@ jobs:
           echo "Frozen source verified; no APK generated."
           test "${{ steps.integrity.outcome }}" = success
           test "${{ steps.derived.outcome }}" = success
-          test "${{ steps.evidencegate.outcome }}" = success
-          test "${{ steps.full.outcome }}" = success
-          test "${{ steps.lint.outcome }}" = success
+          test "${{ steps.scoped.outcome }}" = success
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -343,7 +359,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback031-encrypted-evidence
+          name: feedback031-backup-${{ matrix.mode }}-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
