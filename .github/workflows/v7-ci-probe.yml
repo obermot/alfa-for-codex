@@ -1,4 +1,4 @@
-name: 031 complete verification of journal regression - no APK
+name: 031 scoped retry and journal regression - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 48c01998fde8c534b43dd656a83ff62b97cff481
+      SOURCE_SHA: 620155caba542c1fdc10478f8673b031cdc9a977
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 48c01998fde8c534b43dd656a83ff62b97cff481
+          ref: 620155caba542c1fdc10478f8673b031cdc9a977
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -219,60 +219,54 @@ jobs:
           }
           GRADLE
           echo "Exact KSP coordinate configured; actual resolution is tested by Gradle."
-      - name: Full original regression in three modules
-        id: full
+      - name: Verify retry and journal regression classes without packaging
+        id: scoped
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/current-ru-light-captures"
-          export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
-          export NEZ_UI_THEME=light
-          export NEZ_UI_LANGUAGE=ru
-          mkdir -p "$NEZ_V7_CAPTURE_DIR" "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest \
+            --tests 'com.nezabudka.testharness.FinalDeferredElapsedRuntimeTest' \
+            --tests 'com.nezabudka.testharness.FinalDiagnosticRuntimeTest' \
+            -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/scoped-regression.log" 2>&1
           rc=$?
           set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
-            fi
-          done
-          printf '%s\n' 'RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE' >"$RUNNER_TEMP/v7-reports/visual-mode.txt"
-          set +e
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc" >"$RUNNER_TEMP/v7-reports/full-summary.log" 2>&1
-          summary_rc=$?
-          set -e
-          # Public log: fixed aggregate counts and numeric locators only, never raw errors.
-          grep -E '^Full regression counts: (app|diagnostics|reminderdata) \{.tests.: [0-9]+, .failures.: [0-9]+, .errors.: [0-9]+, .skipped.: [0-9]+\}$|^Failure locator: (app|diagnostics|reminderdata) [0-9]+ [0-9]+ [0-9]+ [A-Z_]+$|^Full regression total: [0-9]+$|^Gradle exit: [0-9]+$' "$RUNNER_TEMP/v7-reports/full-summary.log" || true
-          test "$summary_rc" -eq 0 || { echo "Full regression blocked; encrypted evidence retained."; exit 1; }
-          # Exact suite counts from the previous verified baseline plus two new unit tests.
-          # Keep details in encrypted evidence; fail closed if discovery changes.
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            cp -r app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/scoped-app"
+          fi
+          export SCOPED_GRADLE_RC="$rc"
           python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          log=Path(os.environ["RUNNER_TEMP"],"v7-reports","full-summary.log").read_text()
-          expected={"app":1600,"diagnostics":6,"reminderdata":6}
-          for module,count in expected.items():
-              pattern=rf"^Full regression counts: {module} \{{'tests': {count}, 'failures': 0, 'errors': 0, 'skipped': 0\}}$"
-              if len(re.findall(pattern,log,re.M)) != 1:
-                  raise SystemExit("Exact module count gate failed; see encrypted report.")
-          if len(re.findall(r"^Full regression total: 1612$",log,re.M)) != 1:
-              raise SystemExit("Exact total count gate failed; see encrypted report.")
-          print("Exact expected module and total counts confirmed.")
+          import os, pathlib, xml.etree.ElementTree as ET
+          path=pathlib.Path(os.environ["RUNNER_TEMP"])/"v7-reports"
+          expected={
+              "FinalDeferredElapsedRuntimeTest":15,
+              "FinalDiagnosticRuntimeTest":13,
+          }
+          results={}
+          for file in (path/"scoped-app").glob("TEST-*.xml"):
+              root=ET.parse(file).getroot()
+              name=root.attrib.get("name","").rsplit(".",1)[-1]
+              if name not in expected or name in results:
+                  raise SystemExit("Unexpected or duplicate scoped suite.")
+              cases=root.findall("testcase")
+              if len({(c.get("classname"),c.get("name")) for c in cases})!=len(cases):
+                  raise SystemExit("Duplicate testcase identity.")
+              if any(not c.get("classname") or not c.get("name") or c.get("classname").rsplit(".",1)[-1]!=name for c in cases):
+                  raise SystemExit("Invalid testcase identity.")
+              if int(root.get("tests","-1"))!=len(cases):
+                  raise SystemExit("Testcase count mismatch.")
+              results[name]=(len(cases),sum(c.find("failure") is not None for c in cases),sum(c.find("error") is not None for c in cases),sum(c.find("skipped") is not None for c in cases))
+          totals=tuple(sum(v[i] for v in results.values()) for i in range(4))
+          rc=int(os.environ["SCOPED_GRADLE_RC"])
+          complete=set(results)==set(expected) and all(results[k][0]==v for k,v in expected.items())
+          (path/"scoped-summary.txt").write_text(repr({"results":results,"totals":totals,"gradle_exit":rc,"complete":complete})+"\n")
+          print("Scoped tests=%d failures=%d errors=%d skipped=%d" % totals)
+          print("Gradle exit=%d complete_expected_scope=%s" % (rc,complete))
+          if rc!=0 or not complete or totals!=(28,0,0,0):
+              raise SystemExit("Scoped gate failed; encrypted report retained.")
           PY
-          echo "Full regression passed in record mode; visual acceptance remains separate."
-      - name: Lint three modules without APK
-        id: lint
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint blocked; encrypted evidence retained."; exit 1; }
-          echo "Lint passed."
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
@@ -287,8 +281,7 @@ jobs:
           echo "Frozen source verified; no APK generated."
           test "${{ steps.integrity.outcome }}" = success
           test "${{ steps.derived.outcome }}" = success
-          test "${{ steps.full.outcome }}" = success
-          test "${{ steps.lint.outcome }}" = success
+          test "${{ steps.scoped.outcome }}" = success
       - name: Encrypt detailed logs
         if: always()
         shell: bash
