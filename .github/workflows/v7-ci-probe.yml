@@ -1,4 +1,4 @@
-name: 031 round 5 consolidated regression only - no APK
+name: 031 round 5 verification with independently checked cache fallback - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 8c3544f5afad4a0f1f9978559b96d3e85423ddd9
+      SOURCE_SHA: 534767b0f32004cbaea7072247a059859d40880b
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -86,16 +86,30 @@ jobs:
               roots=("https://maven-central.storage-download.googleapis.com/maven2/","https://repo.maven.apache.org/maven2/")
               def verify(item):
                   rel, expected=item
+                  # A missing checksum sidecar does not mean an artifact is missing.
+                  # Independently fetch its original bytes from the same official
+                  # Maven roots and hash them. Never admit unverifiable bytes.
                   for root in roots:
                       try:
                           with urllib.request.urlopen(root+rel+".sha256", timeout=12) as response:
                               value=response.read(512).decode("ascii").strip().split()
                           if not value or not re.fullmatch(r"[a-fA-F0-9]{64}",value[0]): continue
                           if value[0].lower()!=expected:
-                              return ("MISMATCH",rel,root)
-                          return ("MATCH",rel,root)
+                              return ("MISMATCH",rel,root+" (sidecar)")
+                          return ("MATCH",rel,root+" (sidecar)")
                       except (OSError, ValueError, UnicodeError): continue
-                  return ("UNAVAILABLE",rel,"no independently obtained SHA256")
+                  for root in roots:
+                      try:
+                          with urllib.request.urlopen(root+rel, timeout=20) as response:
+                              # Seed contains only the fixed 14 small Maven artifacts.
+                              # Bound the independent fetch; no unbounded download.
+                              data=response.read(16*1024*1024+1)
+                          if len(data)>16*1024*1024: continue
+                          if digest(data)!=expected:
+                              return ("MISMATCH",rel,root+" (artifact bytes)")
+                          return ("MATCH",rel,root+" (artifact bytes)")
+                      except (OSError, ValueError, UnicodeError): continue
+                  return ("UNAVAILABLE",rel,"no independently obtained SHA256 or artifact bytes")
               with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                   results=list(pool.map(verify,sorted(maven.items())))
               report.write_text("\n".join(" ".join(x) for x in results)+"\n")
@@ -119,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 8c3544f5afad4a0f1f9978559b96d3e85423ddd9
+          ref: 534767b0f32004cbaea7072247a059859d40880b
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
