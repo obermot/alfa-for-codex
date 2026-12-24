@@ -41,7 +41,7 @@ public class RecoveryTest {
         File dir=Files.createTempDirectory(ctx.getCacheDir().toPath(),"lab-"+name).toFile();
         File original=new File(dir,"original.db");
         SQLiteDatabase s=SQLiteDatabase.openOrCreateDatabase(original,null);
-        s.execSQL("PRAGMA secure_delete=OFF");
+        try (Cursor c=s.rawQuery("PRAGMA secure_delete=OFF",null)) { assertTrue(c.moveToFirst()); assertEquals(0,c.getInt(0)); }
         s.execSQL("CREATE TABLE reminders(id INTEGER PRIMARY KEY, body TEXT NOT NULL,status TEXT NOT NULL)");
         s.execSQL("CREATE INDEX idx_status ON reminders(status)");
         s.execSQL("CREATE TABLE events(id INTEGER PRIMARY KEY, reminder_id INTEGER NOT NULL REFERENCES reminders(id))");
@@ -87,5 +87,6 @@ public class RecoveryTest {
     }
     @Test public void indexWithMaterial() throws Exception {scenario("index-material",true,false);}
     @Test public void headerWithMaterial() throws Exception {scenario("header-material",true,true);}
+    @Test public void headerWithoutMaterial() throws Exception {scenario("header-no-material",false,true);}
     @Test public void indexWithoutMaterial() throws Exception {scenario("index-no-material",false,false);}
 }

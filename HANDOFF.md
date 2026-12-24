@@ -1,0 +1,7 @@
+# Checkpoint 06 — results and resume
+Base experiment: 348bc2447e612299c5355e528ae35c10e204eb17; run https://github.com/obermot/alfa-for-codex/actions/runs/51647699396.
+SQLite job 159645658095 SUCCESS: official SQLite 3.50.4 compiled and tested.
+Healthy control, damaged index and zeroed first 16 header bytes: exact 149 reminder rows, 99 event rows, no foreign-key violations, deleted id 7 absent, source SHA-256 unchanged.
+Damaged table leaf: 141/149 reminders, 99/99 events, six FK violations, integrity_check ok, source unchanged. Candidate rejected. Never accept on integrity_check or exit status alone.
+WCDB job 159645657660 FAILURE: Maven dependencies resolved; test APK built; API 30 emulator booted; three tests failed at fixture setup with SQLiteException: Queries can be performed using SQLiteDatabase query or rawQuery methods only. Likely offending fixture statement PRAGMA secure_delete=OFF executed via execSQL; change to evaluated rawQuery, assert result. Add header/no material case and emit RECOVERY_LAB logcat before emulator shutdown. No WCDB recovery result confirmed yet.
+Next: read rerun logs and distinguish infrastructure, fixture and library failures. Confirm exact content, references, no deleted IDs, and preserve damaged original. Evaluate Room schema compatibility separately; do not modify production code or automatically install recovered copies. No production files on this branch.
