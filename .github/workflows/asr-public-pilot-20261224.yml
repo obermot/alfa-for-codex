@@ -1,4 +1,4 @@
-name: Isolated NDE voice research verification - encrypted evidence only
+name: Isolated NDE memo search contract - encrypted evidence only
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 115
     env:
-      SOURCE_SHA: ddd12009e861ad875ff570f52fcfba64da9b5652
+      SOURCE_SHA: baded5ef44ba53e6f71e33997298aa912d527d2e
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: obermot/nezabudka-for-codex
-          ref: ddd12009e861ad875ff570f52fcfba64da9b5652
+          ref: baded5ef44ba53e6f71e33997298aa912d527d2e
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -228,7 +228,7 @@ jobs:
           umask 077
           python3 ci/ui_regex_icu_check.py >"$RUNNER_TEMP/v7-reports/icu.log" 2>&1 || { echo "Native ICU check blocked; encrypted report retained."; exit 1; }
           echo "Native ICU check completed."
-      - name: Run isolated NDE verification of baseline and research candidate
+      - name: Run actual memo search contract in isolated test source set
         id: research
         continue-on-error: true
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success' && steps.icu.outcome == 'success'
@@ -237,12 +237,12 @@ jobs:
           set -euo pipefail
           umask 077
           set +e
-          python3 docs/research/voice-assistant-lab-20261224/run_nde_full_verification.py >"$RUNNER_TEMP/v7-reports/research.log" 2>&1
+          python3 docs/research/voice-assistant-lab-20261224/run_memo_contract.py >"$RUNNER_TEMP/v7-reports/research.log" 2>&1
           rc=$?
           set -e
           printf '%s\n' "$rc" >"$RUNNER_TEMP/v7-reports/research-exit.txt"
-          grep -E '^VARIANT (baseline|candidate) \{"gradle_exit": [0-9]+, "classes": [0-9]+, "tests": [0-9]+, "failures": [0-9]+, "errors": [0-9]+, "skipped": [0-9]+\}$' "$RUNNER_TEMP/v7-reports/research.log" || true
-          test "$rc" -eq 0 || { echo "Research verification incomplete or negative; encrypted evidence retained."; exit 1; }
+          grep -E '^MEMO_RESULT \{"gradle_exit": [0-9]+, "classes": [0-9]+, "tests": [0-9]+, "failures": [0-9]+, "errors": [0-9]+, "skipped": [0-9]+\}$' "$RUNNER_TEMP/v7-reports/research.log" || true
+          test "$rc" -eq 0 || { echo "Memo contract verification incomplete or negative; encrypted evidence retained."; exit 1; }
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
@@ -305,7 +305,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: voice-lab-nde-encrypted-evidence
+          name: voice-lab-memo-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 14
           if-no-files-found: error
