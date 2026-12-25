@@ -1,22 +1,22 @@
-name: 031 exact1657 retry with missed-card precondition, structural and license - no APK
+name: Isolated private voice targeted verification, no APK
 on:
   push:
     branches:
-      - assistant/feedback-031-verification-20261222
+      - assistant/nde-personal-voice-targeted-20261225
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: feedback-031-isolated-verification
+  group: nde-personal-voice-targeted-20261225
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     env:
-      SOURCE_SHA: c983b5f56675a3221f1d12d08d0ae24cb25890d7
+      SOURCE_SHA: 7593a63c9d0756d3862076f926544156d65e72d5
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,32 +133,22 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: c983b5f56675a3221f1d12d08d0ae24cb25890d7
+          ref: 7593a63c9d0756d3862076f926544156d65e72d5
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
-          persist-credentials: true
+          persist-credentials: false
           fetch-depth: 1
-      - name: Admit exact historical commit objects without changing checkout
-        id: history
+      - name: Verify exact checkout and detached credentials
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           mkdir -p "$RUNNER_TEMP/v7-reports"
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           (
-            count=0
-            for sha in 02df06506f40a2fab2abb4cc8bfddcbd115c18f2 03032f6ec387766ffc8c9dff33b2e06a6fe1a620 035233f195d7315882804dd38f27901b98213bbe 04614ccb817f492efe0362e1b66ecff4e2687479 052f9480920b7e125c9af785b683178e2dc85fb5 07b09da71c82b5353a9efd0c7ecb5e5045c33c54 09fdb908947f7bd0c82d1ce6439833e0fc97b7c9 0b6d0b3c090ba5a5707465b213be38bd19aee6a2 0f2636ef066a6045ae82e78cbcaf1a3bbe3c2953 17df6e3c34512dd361ca00f968e6ead3f8d59749 220112ea2642e189a8c1d622ab03f1bcc0d10be3 45f66d799629219a50a485ac87451bbb0f52a66b 48dc8d01a4dd4a87e881e0741e6d6ff4c7f5215a 5aa90d9e9ce47aeee1bb16dd305382c78ffa3356 5e74acf7f8385847f009201e2a3745d0278ccb0f 61208c525d864023d8f8d14dd81bed94ecae7c98 6687266a7730a7d0e925de1fe86977d6394e79c4 7059801a94cec98cd18c17a7ee6a9cdef50b9e49 7361b75c912f8308cc3745e3724f3c77275570c0 7ec4f9560bd2f0439498e78a2cab29f0a9b00ea7 86d7cbb5b3631dfcb414654593aacf1418981140 8e8cefe14ccd53567638161930e122669f4dbb02 90685a5e9ec116d5b9a276deb875b1c17272afc8 90a0f6f285f5f1946e640c7882754e5a68dae058 9440bd9a0adb36ff4dc7a39a099fc5b620fc0def 98024e39141d2aa44d8b3cb16b4d9392072e4873 98f9b8f596f4b8ca8db2ae2819928a2a3b6a5197 9aab1410903a5f5e229b26dd3ad07c064042046b 9d4f9f2e6a6f261d20008c9ad971510fac838900 a4942ac4ac0fae506d2abdf8ffdedc674edd162f a8244947bbc2c7c4175c036afd796af4c9ce1687 af30b95fdb87c6abf5376aa5803b871c75652cff afaada13e151ec1c71fb39f8665d999c1da11b69 bd3e1a9e0884b9b8c10992adc7788bf06980a8dc d1476ffbe7749b030405043adebb77c0a21e8607 d5cd157daba534c40e7898aa33072653bf6d279f d7524ea4ea939c8abff22ab8bf9d8741ed3a3106 dd0dd18ff49dfa1b1c01bde1181a3cbb73a488ce e0139baed9e9502ef59a742a1f1157f73774cb33 ecbe0710135cf39be24057f4df8d1468198c315a ed375cc1bb4f8f5d764ee32ab8e7d0ec056f55bb f1827c6f160a2a637645fe347d5a554ca25d3cf0 f44898864742b12850051efb69276f7720a33ebe f7aff3e5141278b32187af2d41f5e82fbf2cb040 f8b6eeeff4149c1fe0cffd9c24eae0249e80e64c 4cbf9b1bdbc88cd9e7be07619ec30a0068d989b0 34c0a955abfead0b09d200c7ef7bd9820a6f517d; do
-              if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
-                git -c protocol.version=2 fetch --no-tags --depth=1 origin "$sha"
-              fi
-              git cat-file -e "$sha^{commit}"
-              count=$((count+1))
-            done
-            printf 'Admitted historical commits: %s\n' "$count"
-          ) >"$RUNNER_TEMP/v7-reports/history-admission.log" 2>&1 || { echo "Historical object admission failed; details encrypted."; exit 1; }
-          # Drop checkout authentication immediately after the last history fetch.
-          git config --local --get-regexp 'http\..*\.extraheader' | cut -d' ' -f1 | while IFS= read -r key; do git config --local --unset-all "$key"; done || true
-          echo "Required pinned historical commits admitted."
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            if git config --local --name-only --get-regexp 'http\..*\.extraheader' >/dev/null 2>&1; then exit 1; fi
+            git diff --quiet HEAD -- .
+          ) >"$RUNNER_TEMP/v7-reports/checkout-proof.log" 2>&1 || { echo "Checkout gate failed; encrypted report retained."; exit 1; }
+          echo "Exact checkout and credential gate passed."
       - name: Prepare isolated toolchain
         shell: bash
         run: |
@@ -188,41 +178,6 @@ jobs:
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
           echo "Toolchain preparation completed."
-      - name: Check source integrity and instruction files
-        id: integrity
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 -m venv "$RUNNER_TEMP/v7-py"
-          "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "Source integrity failed."; exit 1; }
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint.txt"
-          python3 - <<'PY'
-          from pathlib import Path
-          import hashlib,json,os
-          files={}
-          for name in ("final_instruction.txt","final_instruction_uk.txt","final_instruction_en.txt"):
-              a=Path("app/src/main/assets",name).read_bytes()
-              b=Path("Исходники/Инструкция",name).read_bytes()
-              assert a==b, "Instruction asset differs"
-              files[name]=hashlib.sha256(a).hexdigest()
-          Path(os.environ["RUNNER_TEMP"],"v7-reports","instructions.json").write_text(json.dumps(files,indent=2))
-          print("Instruction assets matching source: 3/3")
-          PY
-      - name: Check derived diagnostic reference and canonical trigger dictionary
-        id: derived
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          (
-            python3 ci/embed_diagnostic_reference.py --check
-            python3 ci/generate_trigger_data.py --check
-          ) >"$RUNNER_TEMP/v7-reports/derived-reference-check.log" 2>&1 || { echo "Derived reference check failed; encrypted report retained."; exit 1; }
-          echo "Derived diagnostic reference and trigger dictionary verified."
       - name: Configure the unchanged pinned KSP implementation
         id: ksp
         shell: bash
@@ -271,142 +226,46 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Run independent reference and contract-map checks
-        id: structural
-        continue-on-error: true
+      - name: Run private target inventory and source validator
+        id: targeted
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           export PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1
-          status=0
-          run_check() {
-            local name="$1"
-            shift
-            if "$@" >"$RUNNER_TEMP/v7-reports/$name.log" 2>&1; then
-              echo "$name PASS"
-            else
-              echo "$name FAIL; details encrypted."
-              status=1
-            fi
-          }
-          run_check nde-map-node node ci/nde_sync_contract_map.js --check
-          run_check nde-map-js-tests node ci/test_nde_sync_contract_map.js
-          run_check nde-map-cli-tests python3 -m unittest discover -s ci -p test_nde_sync_contract_map_cli.py
-          run_check nde-work-base python3 ci/work_base_check.py --structure-only
-          run_check nde-reference-index python3 ci/dynamic_reference_check.py
-          exit "$status"
-      - name: Verify NDE evidence gate positive and negative controls
-        id: evidencegate
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          (cd ci && python3 -m unittest -v test_nde_junit_integrity test_v7_regression_diagnostics test_nde_expected_inventory) >"$RUNNER_TEMP/v7-reports/evidence-gate-self-tests.log" 2>&1 || { echo "Evidence gate self-tests failed; encrypted report retained."; exit 1; }
-          grep -Eq '^Ran 28 tests in ' "$RUNNER_TEMP/v7-reports/evidence-gate-self-tests.log"
-          echo "Evidence gate: 28 self-tests passed."
-      - name: Full original regression in three modules
-        id: full
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/current-ru-light-captures"
-          export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
-          export NEZ_UI_THEME=light
-          export NEZ_UI_LANGUAGE=ru
-          mkdir -p "$NEZ_V7_CAPTURE_DIR" "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
-          set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          rc=$?
-          set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
-            fi
-          done
-          printf '%s\n' 'RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE' >"$RUNNER_TEMP/v7-reports/visual-mode.txt"
-          set +e
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc" --expected-inventory docs/feedback-0.1.31/nde-voice-pilot-20261224/EXPECTED_TEST_INVENTORY_VOICE_CANDIDATE.json >"$RUNNER_TEMP/v7-reports/full-summary.log" 2>&1
-          summary_rc=$?
-          set -e
-          # Public log: fixed aggregate counts and numeric locators only, never raw errors.
-          grep -E '^Full regression counts: (app|diagnostics|reminderdata) \{.tests.: [0-9]+, .failures.: [0-9]+, .errors.: [0-9]+, .skipped.: [0-9]+\}$|^Failure locator: (app|diagnostics|reminderdata) [0-9]+ [0-9]+ [0-9]+ [A-Z_]+$|^Full regression total: [0-9]+$|^Gradle exit: [0-9]+$' "$RUNNER_TEMP/v7-reports/full-summary.log" || true
-          grep -E '^Expected inventory: (app|diagnostics|reminderdata) (MATCH|MISMATCH)$|^Report integrity: (app|diagnostics|reminderdata) [A-Z_]+$' "$RUNNER_TEMP/v7-reports/full-summary.log" || true
-          test "$summary_rc" -eq 0 || { echo "Full regression blocked; encrypted evidence retained."; exit 1; }
-          # Exact suite counts from the independently verified baseline plus 12 explicitly approved new voice test identities.
-          # Keep details in encrypted evidence; fail closed if discovery changes.
-          python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          log=Path(os.environ["RUNNER_TEMP"],"v7-reports","full-summary.log").read_text()
-          expected={"app":1628,"diagnostics":10,"reminderdata":19}
-          for module,count in expected.items():
-              pattern=rf"^Full regression counts: {module} \{{'tests': {count}, 'failures': 0, 'errors': 0, 'skipped': 0\}}$"
-              if len(re.findall(pattern,log,re.M)) != 1:
-                  raise SystemExit("Exact module count gate failed; see encrypted report.")
-          if len(re.findall(r"^Full regression total: 1657$",log,re.M)) != 1:
-              raise SystemExit("Exact total count gate failed; see encrypted report.")
-          print("Exact expected module and total counts confirmed.")
-          PY
-          echo "Full regression passed in record mode; visual acceptance remains separate."
-      - name: Lint three modules without APK
-        id: lint
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint blocked; encrypted evidence retained."; exit 1; }
-          echo "Lint passed."
-      - name: Collect actual runtime artifact hashes without APK
-        id: inventory
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory collection blocked; encrypted evidence retained."; exit 1; }
-          python3 - <<'PY'
-          import json, os, re
-          from pathlib import Path
-          rows=json.loads(Path(os.environ["RUNNER_TEMP"],"v7-reports","runtime.json").read_text())
-          assert rows and all(isinstance(r["coordinate"],str) and re.fullmatch(r"[a-f0-9]{64}",r["sha256"]) for r in rows)
-          assert len({(r["coordinate"],r["sha256"]) for r in rows})==len(rows)
-          print("Actual runtime artifacts recorded:",len(rows))
-          PY
-          echo "Inventory evidence only; license admission remains separate."
-      - name: Validate exact reviewed voice code-only license delta without APK
-        id: license
-        if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success' && steps.inventory.outcome == 'success' && steps.full.outcome == 'success' && steps.lint.outcome == 'success' && steps.structural.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 ci/v7_license_reviewed_delta.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" --plan docs/feedback-0.1.31/nde-voice-pilot-20261224/LICENSE_SCOPE_VOICE_CODE_ONLY.json >"$RUNNER_TEMP/v7-reports/license-candidate.log" 2>&1 || { echo "Exact voice license candidate blocked; encrypted details retained."; exit 1; }
-          echo "Exact prepackage license candidate validated; lock unchanged; no APK."
-      - name: Verify frozen checkout and no APK
+          (
+            python3 ci/generate_trigger_data.py --check
+            python3 docs/research/nde-personal-voice-20261225/private-ci/test_targeted_gate.py
+            python3 docs/research/nde-personal-voice-20261225/private-ci/run-targeted.py "$RUNNER_TEMP/v7-ksp.init.gradle" "$RUNNER_TEMP/v7-reports"
+          ) >"$RUNNER_TEMP/v7-reports/targeted-wrapper.log" 2>&1 || { echo "Targeted gate failed; details encrypted."; exit 1; }
+          echo "Targeted gate passed."
+      - name: Print bounded aggregate and verify frozen checkout
         if: always()
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          git diff --quiet HEAD -- .
-          test -z "$(find app/build diagnostics/build reminderdata/build -type f -name '*.apk' -print -quit)"
-          echo "Frozen source verified; no APK generated."
-          test "${{ steps.integrity.outcome }}" = success
-          test "${{ steps.derived.outcome }}" = success
-          test "${{ steps.history.outcome }}" = success
-          test "${{ steps.structural.outcome }}" = success
-          test "${{ steps.evidencegate.outcome }}" = success
-          test "${{ steps.full.outcome }}" = success
-          test "${{ steps.lint.outcome }}" = success
-          test "${{ steps.inventory.outcome }}" = success
-          test "${{ steps.license.outcome }}" = success
+          (
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            git diff --quiet HEAD -- .
+            test -z "$(find . -type f -path '*/build/*' -name '*.apk' -print -quit)"
+          ) >"$RUNNER_TEMP/v7-reports/frozen-checkout.log" 2>&1 || { echo "Frozen checkout gate failed; encrypted report retained."; exit 1; }
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path(os.environ["RUNNER_TEMP"],"v7-reports","targeted-result.json")
+          try:
+              data=json.loads(p.read_text())
+              counts=data["counts"]
+              fields=[counts[k] for k in ("tests","failures","errors","skipped")]
+              assert all(type(n) is int and 0<=n<=10000 for n in fields)
+              status=data["status"]
+              assert status in ("PASS","FAIL")
+              print("TARGETED",status,"tests",fields[0],"failures",fields[1],"errors",fields[2],"skipped",fields[3])
+          except Exception:
+              print("TARGETED NOT_AVAILABLE; details encrypted if present.")
+          PY
+          echo "Frozen checkout verified; no APK generated."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -450,7 +309,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback031-encrypted-evidence
+          name: nde-personal-voice-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
