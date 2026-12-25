@@ -1,4 +1,4 @@
-name: 031 integrated exact regression1657, structural and reviewed code-only license - no APK
+name: 031 exact1657 retry with missed-card precondition, structural and license - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 90f4387c61b8cf4673368a5286e6aad73410173d
+      SOURCE_SHA: c983b5f56675a3221f1d12d08d0ae24cb25890d7
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 90f4387c61b8cf4673368a5286e6aad73410173d
+          ref: c983b5f56675a3221f1d12d08d0ae24cb25890d7
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: true
           fetch-depth: 1
