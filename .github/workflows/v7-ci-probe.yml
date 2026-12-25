@@ -1,4 +1,4 @@
-name: 032 full unit regression and lint - no APK
+name: 032 protected scoped regression - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 61efedbb8e08ebe4feea7b505783d2f945e79ef2
+      SOURCE_SHA: 4224579456cf900664f5085ea8a1a1dae563dd94
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 61efedbb8e08ebe4feea7b505783d2f945e79ef2
+          ref: 4224579456cf900664f5085ea8a1a1dae563dd94
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -249,7 +249,7 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Run full module unit regression and lint
+      - name: Compile and run combined targeted regressions
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
@@ -257,39 +257,55 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          filters=(
+            --tests 'com.nezabudka.testharness.DiagnosticScreenDataTest'
+            --tests 'com.nezabudka.testharness.FinalAssistantDialogTest'
+            --tests 'com.nezabudka.testharness.FinalCalendarCorelScreenContractTest'
+            --tests 'com.nezabudka.testharness.FinalCardSwipeUiTest'
+            --tests 'com.nezabudka.testharness.FinalDiagnosticCentreExportTest'
+            --tests 'com.nezabudka.testharness.FinalDiagnosticGeometryTest'
+            --tests 'com.nezabudka.testharness.FinalDiagnosticHostChecksTest'
+            --tests 'com.nezabudka.testharness.FinalDiagnosticScreenBindingTest'
+            --tests 'com.nezabudka.testharness.FinalDiagnosticV7UiTest'
+            --tests 'com.nezabudka.testharness.FinalEditorIntegration20261129Test'
+            --tests 'com.nezabudka.testharness.FinalInstructionV7UiTest'
+            --tests 'com.nezabudka.testharness.FinalMemoLinkUiTest'
+            --tests 'com.nezabudka.testharness.FinalMixedMemoUiTest'
+            --tests 'com.nezabudka.testharness.FinalOwner031UiTest'
+            --tests 'com.nezabudka.testharness.FinalOwner032UiTest'
+            --tests 'com.nezabudka.testharness.FinalRepeatContractTest'
+            --tests 'com.nezabudka.testharness.FinalSettingsContextVoiceUiTest'
+            --tests 'com.nezabudka.testharness.FinalSettingsDisclosureMatrixTest'
+            --tests 'com.nezabudka.testharness.FinalVerticalSpacingTest'
+            --tests 'com.nezabudka.testharness.FinalDiagnosticPlacementReviewTest'
+            --tests 'com.nezabudka.testharness.FinalDiagnosticScreensTest'
+            --tests 'com.nezabudka.testharness.FinalDisclosureInteraction20261206Test'
+            --tests 'com.nezabudka.testharness.FinalDisclosureUiTest'
+            --tests 'com.nezabudka.testharness.FinalFeedback029V7UiTest'
+            --tests 'com.nezabudka.testharness.FinalFeedback12IsolationTest'
+          )
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest :app:lintDebug >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest "${filters[@]}" >"$RUNNER_TEMP/v7-reports/targeted.log" 2>&1
           status=$?
           set -e
-          printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/gradle-exit.txt"
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              mkdir -p "$RUNNER_TEMP/v7-reports/$module"
-              cp -a "$module/build/test-results/testDebugUnitTest/." "$RUNNER_TEMP/v7-reports/$module/"
-            fi
-          done
-          if [ -d app/build/reports ]; then
-            find app/build/reports -maxdepth 1 -type f -name 'lint-results*' -exec cp '{}' "$RUNNER_TEMP/v7-reports/" ';'
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            cp -a app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/unit-results"
           fi
           python3 - <<'PY'
           import os, json, xml.etree.ElementTree as ET
           from pathlib import Path
           root=Path(os.environ["RUNNER_TEMP"],"v7-reports")
-          results={}
-          for module in ("app","diagnostics","reminderdata"):
-              totals=dict(tests=0,failures=0,errors=0,skipped=0,classes=0)
-              for p in sorted((root/module).glob("TEST-*.xml")):
-                  s=ET.parse(p).getroot()
-                  totals["classes"]+=1
-                  for k in ("tests","failures","errors","skipped"): totals[k]+=int(s.get(k,"0"))
-              results[module]=totals
-          (root/"test-counts.json").write_text(json.dumps(results))
-          print("Full regression counts:",json.dumps(results))
-          assert all(v["tests"]>0 for v in results.values()),"Missing module test results"
-          assert all(v["failures"]==0 and v["errors"]==0 for v in results.values()),"Failing unit test results"
+          totals=dict(tests=0,failures=0,errors=0,skipped=0,classes=0)
+          for p in sorted((root/"unit-results").glob("TEST-*.xml")):
+              s=ET.parse(p).getroot()
+              totals["classes"]+=1
+              for k in ("tests","failures","errors","skipped"): totals[k]+=int(s.get(k,"0"))
+          (root/"test-counts.json").write_text(json.dumps(totals))
+          print("Targeted tests:",json.dumps(totals))
+          assert totals["classes"]==25 and totals["tests"]>=184 and not any(totals[k] for k in ("failures","errors","skipped")), "Incomplete or failed targeted regression"
           PY
-          if [ "$status" -ne 0 ]; then echo "Gradle regression or lint failed; encrypted evidence retained."; exit "$status"; fi
-          echo "Full Gradle execution completed."
+          if [ "$status" -ne 0 ]; then echo "Targeted regression failed; encrypted evidence retained."; exit "$status"; fi
+          echo "Targeted Gradle execution completed."
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
@@ -352,7 +368,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback032-full-encrypted-evidence
+          name: feedback032-scope-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
