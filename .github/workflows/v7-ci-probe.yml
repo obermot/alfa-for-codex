@@ -1,4 +1,4 @@
-name: Personal voice P2 isolated pre-UI verification - no APK
+name: Autonomous P2 isolated verification - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 2d4d7509a5fd6a4934e9670df857fba4d823cde6
+      SOURCE_SHA: 29113fe5c85c6141e89e4620016952c1a6d06569
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 2d4d7509a5fd6a4934e9670df857fba4d823cde6
+          ref: 29113fe5c85c6141e89e4620016952c1a6d06569
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -261,8 +261,29 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          set +e
           python3 docs/feedback-0.1.32/personal-voice-p2/run_targeted.py "$RUNNER_TEMP/v7-reports" "$RUNNER_TEMP/v7-ksp.init.gradle"
-          echo "Targeted evidence complete; UI approval, integration and physical acceptance remain separate."
+          result=$?
+          set -e
+          if [ "$result" != 0 ]; then
+            python3 - <<'PY'
+          import os,re
+          from pathlib import Path
+          p=Path(os.environ["RUNNER_TEMP"])/"v7-reports/p2-gradle.log"
+          if p.is_file():
+              kinds={"Unresolved reference":"UNRESOLVED","Type mismatch":"TYPE_MISMATCH","Argument type mismatch":"ARGUMENT_TYPE","Cannot infer":"INFERENCE","Cannot access":"ACCESS","Expecting":"SYNTAX","No value passed":"MISSING_ARGUMENT","Overload resolution ambiguity":"AMBIGUITY","Initializer type mismatch":"INITIALIZER","Return type mismatch":"RETURN_TYPE","is not abstract":"ABSTRACT"}
+              allowed={"FinalPersonalVoiceController.kt","FinalLauncherController.kt","FinalLauncherRuntime.kt","FinalVoiceRuntime.kt","AliasBook.kt","AndroidAliasStore.kt","FileStore.kt","Model.kt","FinalPersonalVoiceAndroidTest.kt","FinalPersonalVoiceCoreTest.kt","P2Probe.kt","P2SafetyProbe.kt","P2StoreProbe.kt","P2CrashProbe.kt","MemoryStore.kt"}
+              lines=p.read_text(errors="replace").splitlines()
+              for line in lines:
+                  m=re.search(r'([^/\s:]+\.kt):(\d+):(\d+)\s*(.*)',line)
+                  if m and m[1] in allowed and line.lstrip().startswith("e:"):
+                      print("P2 COMPILE LOCATOR",m[1],m[2],m[3],next((v for k,v in kinds.items() if k in m[4]),"OTHER"))
+              for label,pattern in [("DEPENDENCY_RESOLUTION","Could not resolve"),("HTTP_429","429"),("KOTLIN_COMPILE","Compilation error"),("DAEMON","daemon disappeared"),("NO_TESTS","No tests found")]:
+                  if any(pattern in line for line in lines): print("P2 FAILURE CATEGORY",label)
+          PY
+            exit "$result"
+          fi
+          echo "Targeted evidence complete; No integration, physical acceptance separate."
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
