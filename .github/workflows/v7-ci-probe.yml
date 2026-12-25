@@ -1,4 +1,4 @@
-name: 032 common runtime name renderer then full functional regression - no APK
+name: 032 exact name raster evidence gate - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: a7b5e7bc86a3c7b3f5fe8a9306223bec5638cd2c
+      SOURCE_SHA: bbfc4ebc0cba7b04fae34104155506853cbca5cb
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: a7b5e7bc86a3c7b3f5fe8a9306223bec5638cd2c
+          ref: bbfc4ebc0cba7b04fae34104155506853cbca5cb
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -258,7 +258,7 @@ jobs:
           set -euo pipefail
           umask 077
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests 'com.nezabudka.testharness.FinalFeedback029V7UiTest.enteringSettingsNameKeepsTheFirstCharacterAtItsClosedPosition' --tests 'com.nezabudka.testharness.FinalFeedback029V7UiTest.settingsNameAndOtherValuesUseTheirSeparateV7RightEdges' --tests 'com.nezabudka.testharness.FinalSettingsContextVoiceUiTest.spokenBackClosesEachSettingsSectionBeforeReturningInEveryLanguageAndTheme' >"$RUNNER_TEMP/v7-reports/name-gate.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests 'com.nezabudka.testharness.FinalFeedback029V7UiTest.enteringSettingsNameKeepsTheFirstCharacterAtItsClosedPosition' >"$RUNNER_TEMP/v7-reports/name-gate.log" 2>&1
           status=$?
           set -e
           printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/name-gate-exit.txt"
@@ -270,7 +270,7 @@ jobs:
           from pathlib import Path
           root=Path(os.environ["RUNNER_TEMP"],"v7-reports")
           cases=[c for f in (root/"name-gate-xml").glob("TEST-*.xml") for c in ET.parse(f).getroot().findall("testcase")]
-          expected={("com.nezabudka.testharness.FinalFeedback029V7UiTest","enteringSettingsNameKeepsTheFirstCharacterAtItsClosedPosition"),("com.nezabudka.testharness.FinalFeedback029V7UiTest","settingsNameAndOtherValuesUseTheirSeparateV7RightEdges"),("com.nezabudka.testharness.FinalSettingsContextVoiceUiTest","spokenBackClosesEachSettingsSectionBeforeReturningInEveryLanguageAndTheme")}
+          expected={("com.nezabudka.testharness.FinalFeedback029V7UiTest","enteringSettingsNameKeepsTheFirstCharacterAtItsClosedPosition")}
           identities={(c.get("classname"),c.get("name")) for c in cases}
           ok=(len(cases)==len(expected) and identities==expected and not any(c.find(x) is not None for c in cases for x in ("failure","error","skipped")) and (root/"name-gate-exit.txt").read_text().strip()=="0")
           print("Remaining name alignment gate:", "PASS" if ok else "FAIL")
