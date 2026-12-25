@@ -1,4 +1,4 @@
-name: 031 exact1657 retry with missed-card precondition, structural and license - no APK
+name: 032 single owner-authorized test APK on verified 1657 source with version-only delta
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: c983b5f56675a3221f1d12d08d0ae24cb25890d7
+      SOURCE_SHA: 7c24bbff993a145a3d324fb9caa0818eafead0fb
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: c983b5f56675a3221f1d12d08d0ae24cb25890d7
+          ref: 7c24bbff993a145a3d324fb9caa0818eafead0fb
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: true
           fetch-depth: 1
@@ -147,7 +147,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           (
             count=0
-            for sha in 02df06506f40a2fab2abb4cc8bfddcbd115c18f2 03032f6ec387766ffc8c9dff33b2e06a6fe1a620 035233f195d7315882804dd38f27901b98213bbe 04614ccb817f492efe0362e1b66ecff4e2687479 052f9480920b7e125c9af785b683178e2dc85fb5 07b09da71c82b5353a9efd0c7ecb5e5045c33c54 09fdb908947f7bd0c82d1ce6439833e0fc97b7c9 0b6d0b3c090ba5a5707465b213be38bd19aee6a2 0f2636ef066a6045ae82e78cbcaf1a3bbe3c2953 17df6e3c34512dd361ca00f968e6ead3f8d59749 220112ea2642e189a8c1d622ab03f1bcc0d10be3 45f66d799629219a50a485ac87451bbb0f52a66b 48dc8d01a4dd4a87e881e0741e6d6ff4c7f5215a 5aa90d9e9ce47aeee1bb16dd305382c78ffa3356 5e74acf7f8385847f009201e2a3745d0278ccb0f 61208c525d864023d8f8d14dd81bed94ecae7c98 6687266a7730a7d0e925de1fe86977d6394e79c4 7059801a94cec98cd18c17a7ee6a9cdef50b9e49 7361b75c912f8308cc3745e3724f3c77275570c0 7ec4f9560bd2f0439498e78a2cab29f0a9b00ea7 86d7cbb5b3631dfcb414654593aacf1418981140 8e8cefe14ccd53567638161930e122669f4dbb02 90685a5e9ec116d5b9a276deb875b1c17272afc8 90a0f6f285f5f1946e640c7882754e5a68dae058 9440bd9a0adb36ff4dc7a39a099fc5b620fc0def 98024e39141d2aa44d8b3cb16b4d9392072e4873 98f9b8f596f4b8ca8db2ae2819928a2a3b6a5197 9aab1410903a5f5e229b26dd3ad07c064042046b 9d4f9f2e6a6f261d20008c9ad971510fac838900 a4942ac4ac0fae506d2abdf8ffdedc674edd162f a8244947bbc2c7c4175c036afd796af4c9ce1687 af30b95fdb87c6abf5376aa5803b871c75652cff afaada13e151ec1c71fb39f8665d999c1da11b69 bd3e1a9e0884b9b8c10992adc7788bf06980a8dc d1476ffbe7749b030405043adebb77c0a21e8607 d5cd157daba534c40e7898aa33072653bf6d279f d7524ea4ea939c8abff22ab8bf9d8741ed3a3106 dd0dd18ff49dfa1b1c01bde1181a3cbb73a488ce e0139baed9e9502ef59a742a1f1157f73774cb33 ecbe0710135cf39be24057f4df8d1468198c315a ed375cc1bb4f8f5d764ee32ab8e7d0ec056f55bb f1827c6f160a2a637645fe347d5a554ca25d3cf0 f44898864742b12850051efb69276f7720a33ebe f7aff3e5141278b32187af2d41f5e82fbf2cb040 f8b6eeeff4149c1fe0cffd9c24eae0249e80e64c 4cbf9b1bdbc88cd9e7be07619ec30a0068d989b0 34c0a955abfead0b09d200c7ef7bd9820a6f517d; do
+            for sha in 02df06506f40a2fab2abb4cc8bfddcbd115c18f2 03032f6ec387766ffc8c9dff33b2e06a6fe1a620 035233f195d7315882804dd38f27901b98213bbe 04614ccb817f492efe0362e1b66ecff4e2687479 052f9480920b7e125c9af785b683178e2dc85fb5 07b09da71c82b5353a9efd0c7ecb5e5045c33c54 09fdb908947f7bd0c82d1ce6439833e0fc97b7c9 0b6d0b3c090ba5a5707465b213be38bd19aee6a2 0f2636ef066a6045ae82e78cbcaf1a3bbe3c2953 17df6e3c34512dd361ca00f968e6ead3f8d59749 220112ea2642e189a8c1d622ab03f1bcc0d10be3 45f66d799629219a50a485ac87451bbb0f52a66b 48dc8d01a4dd4a87e881e0741e6d6ff4c7f5215a 5aa90d9e9ce47aeee1bb16dd305382c78ffa3356 5e74acf7f8385847f009201e2a3745d0278ccb0f 61208c525d864023d8f8d14dd81bed94ecae7c98 6687266a7730a7d0e925de1fe86977d6394e79c4 7059801a94cec98cd18c17a7ee6a9cdef50b9e49 7361b75c912f8308cc3745e3724f3c77275570c0 7ec4f9560bd2f0439498e78a2cab29f0a9b00ea7 86d7cbb5b3631dfcb414654593aacf1418981140 8e8cefe14ccd53567638161930e122669f4dbb02 90685a5e9ec116d5b9a276deb875b1c17272afc8 90a0f6f285f5f1946e640c7882754e5a68dae058 9440bd9a0adb36ff4dc7a39a099fc5b620fc0def 98024e39141d2aa44d8b3cb16b4d9392072e4873 98f9b8f596f4b8ca8db2ae2819928a2a3b6a5197 9aab1410903a5f5e229b26dd3ad07c064042046b 9d4f9f2e6a6f261d20008c9ad971510fac838900 a4942ac4ac0fae506d2abdf8ffdedc674edd162f a8244947bbc2c7c4175c036afd796af4c9ce1687 af30b95fdb87c6abf5376aa5803b871c75652cff afaada13e151ec1c71fb39f8665d999c1da11b69 bd3e1a9e0884b9b8c10992adc7788bf06980a8dc d1476ffbe7749b030405043adebb77c0a21e8607 d5cd157daba534c40e7898aa33072653bf6d279f d7524ea4ea939c8abff22ab8bf9d8741ed3a3106 dd0dd18ff49dfa1b1c01bde1181a3cbb73a488ce e0139baed9e9502ef59a742a1f1157f73774cb33 ecbe0710135cf39be24057f4df8d1468198c315a ed375cc1bb4f8f5d764ee32ab8e7d0ec056f55bb f1827c6f160a2a637645fe347d5a554ca25d3cf0 f44898864742b12850051efb69276f7720a33ebe f7aff3e5141278b32187af2d41f5e82fbf2cb040 f8b6eeeff4149c1fe0cffd9c24eae0249e80e64c 4cbf9b1bdbc88cd9e7be07619ec30a0068d989b0 34c0a955abfead0b09d200c7ef7bd9820a6f517d c983b5f56675a3221f1d12d08d0ae24cb25890d7; do
               if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
                 git -c protocol.version=2 fetch --no-tags --depth=1 origin "$sha"
               fi
@@ -305,108 +305,63 @@ jobs:
           (cd ci && python3 -m unittest -v test_nde_junit_integrity test_v7_regression_diagnostics test_nde_expected_inventory) >"$RUNNER_TEMP/v7-reports/evidence-gate-self-tests.log" 2>&1 || { echo "Evidence gate self-tests failed; encrypted report retained."; exit 1; }
           grep -Eq '^Ran 28 tests in ' "$RUNNER_TEMP/v7-reports/evidence-gate-self-tests.log"
           echo "Evidence gate: 28 self-tests passed."
-      - name: Full original regression in three modules
-        id: full
-        continue-on-error: true
+      - name: Check required software preconditions for one test assembly
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          export NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/current-ru-light-captures"
-          export NEZ_SETTINGS_INDICATOR_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/settings-indicators"
-          export NEZ_UI_THEME=light
-          export NEZ_UI_LANGUAGE=ru
-          mkdir -p "$NEZ_V7_CAPTURE_DIR" "$NEZ_SETTINGS_INDICATOR_CAPTURE_DIR"
-          set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest -PpdfVisualMode=record >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          rc=$?
-          set -e
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              cp -r "$module/build/test-results/testDebugUnitTest" "$RUNNER_TEMP/v7-reports/full-$module"
-            fi
-          done
-          printf '%s\n' 'RECORD_MODE_TECHNICAL_CANDIDATES_ONLY_NOT_VISUAL_ACCEPTANCE' >"$RUNNER_TEMP/v7-reports/visual-mode.txt"
-          set +e
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$rc" --expected-inventory docs/feedback-0.1.31/nde-voice-pilot-20261224/EXPECTED_TEST_INVENTORY_VOICE_CANDIDATE.json >"$RUNNER_TEMP/v7-reports/full-summary.log" 2>&1
-          summary_rc=$?
-          set -e
-          # Public log: fixed aggregate counts and numeric locators only, never raw errors.
-          grep -E '^Full regression counts: (app|diagnostics|reminderdata) \{.tests.: [0-9]+, .failures.: [0-9]+, .errors.: [0-9]+, .skipped.: [0-9]+\}$|^Failure locator: (app|diagnostics|reminderdata) [0-9]+ [0-9]+ [0-9]+ [A-Z_]+$|^Full regression total: [0-9]+$|^Gradle exit: [0-9]+$' "$RUNNER_TEMP/v7-reports/full-summary.log" || true
-          grep -E '^Expected inventory: (app|diagnostics|reminderdata) (MATCH|MISMATCH)$|^Report integrity: (app|diagnostics|reminderdata) [A-Z_]+$' "$RUNNER_TEMP/v7-reports/full-summary.log" || true
-          test "$summary_rc" -eq 0 || { echo "Full regression blocked; encrypted evidence retained."; exit 1; }
-          # Exact suite counts from the independently verified baseline plus 12 explicitly approved new voice test identities.
-          # Keep details in encrypted evidence; fail closed if discovery changes.
-          python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          log=Path(os.environ["RUNNER_TEMP"],"v7-reports","full-summary.log").read_text()
-          expected={"app":1628,"diagnostics":10,"reminderdata":19}
-          for module,count in expected.items():
-              pattern=rf"^Full regression counts: {module} \{{'tests': {count}, 'failures': 0, 'errors': 0, 'skipped': 0\}}$"
-              if len(re.findall(pattern,log,re.M)) != 1:
-                  raise SystemExit("Exact module count gate failed; see encrypted report.")
-          if len(re.findall(r"^Full regression total: 1657$",log,re.M)) != 1:
-              raise SystemExit("Exact total count gate failed; see encrypted report.")
-          print("Exact expected module and total counts confirmed.")
-          PY
-          echo "Full regression passed in record mode; visual acceptance remains separate."
-      - name: Lint three modules without APK
-        id: lint
-        continue-on-error: true
+          test "${{ steps.integrity.outcome }}" = success
+          test "${{ steps.derived.outcome }}" = success
+          test "${{ steps.structural.outcome }}" = success
+          test "${{ steps.evidencegate.outcome }}" = success
+          (
+            python3 -m py_compile ci/v7_test_apk_032.py
+            python3 ci/system_impact_audit.py
+            python3 ci/ui_regex_icu_check.py
+          ) >"$RUNNER_TEMP/v7-reports/test-assembly-prechecks.log" 2>&1 || { echo "Required prechecks blocked; encrypted details retained."; exit 1; }
+          echo "Required static prechecks passed."
+      - name: Resolve actual runtime and validate exact version-only lock
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --continue :app:lintDebug :diagnostics:lintDebug :reminderdata:lintDebug >"$RUNNER_TEMP/v7-reports/lint.log" 2>&1 || { echo "Lint blocked; encrypted evidence retained."; exit 1; }
-          echo "Lint passed."
-      - name: Collect actual runtime artifact hashes without APK
-        id: inventory
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory collection blocked; encrypted evidence retained."; exit 1; }
-          python3 - <<'PY'
-          import json, os, re
-          from pathlib import Path
-          rows=json.loads(Path(os.environ["RUNNER_TEMP"],"v7-reports","runtime.json").read_text())
-          assert rows and all(isinstance(r["coordinate"],str) and re.fullmatch(r"[a-f0-9]{64}",r["sha256"]) for r in rows)
-          assert len({(r["coordinate"],r["sha256"]) for r in rows})==len(rows)
-          print("Actual runtime artifacts recorded:",len(rows))
-          PY
-          echo "Inventory evidence only; license admission remains separate."
-      - name: Validate exact reviewed voice code-only license delta without APK
-        id: license
-        if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success' && steps.inventory.outcome == 'success' && steps.full.outcome == 'success' && steps.lint.outcome == 'success' && steps.structural.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 ci/v7_license_reviewed_delta.py "$RUNNER_TEMP/v7-reports/runtime.json" "$RUNNER_TEMP/v7-reports/license-candidate" --plan docs/feedback-0.1.31/nde-voice-pilot-20261224/LICENSE_SCOPE_VOICE_CODE_ONLY.json >"$RUNNER_TEMP/v7-reports/license-candidate.log" 2>&1 || { echo "Exact voice license candidate blocked; encrypted details retained."; exit 1; }
-          echo "Exact prepackage license candidate validated; lock unchanged; no APK."
-      - name: Verify frozen checkout and no APK
-        if: always()
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$RUNNER_TEMP/v7-reports/license-inventory.log" 2>&1 || { echo "Runtime inventory blocked; no APK."; exit 1; }
+          python3 ci/v7_test_apk_032.py prepare --inventory "$RUNNER_TEMP/v7-reports/runtime.json" --build-tools "$ANDROID_HOME/build-tools/36.0.0" --out "$RUNNER_TEMP/v7-reports/package" >"$RUNNER_TEMP/v7-reports/package-preconditions.log" 2>&1 || { echo "Exact version-only delta, prior signature or license blocked; no APK."; exit 1; }
+          python3 ci/assistant_release_gate.py "$RUNNER_TEMP/v7-reports/runtime.json" --build-id "0.1.32-prepackage" --report "$RUNNER_TEMP/v7-reports/license-prepackage.md" >"$RUNNER_TEMP/v7-reports/license-prepackage.log" 2>&1 || { echo "NZ-LIC-001 blocked; no APK."; exit 1; }
+          cmp THIRD_PARTY_LOCK.json "$RUNNER_TEMP/v7-reports/package/THIRD_PARTY_LOCK.candidate.json"
+          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
+          test -z "$(find . -path '*/build/outputs/apk/*' -type f -name '*.apk' -print -quit)"
+          echo "Exact version-only prepackage review passed; prior 1657 identities and Lint evidence retained."
+      - name: Assemble single authorized test APK
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          cmp THIRD_PARTY_LOCK.json "$RUNNER_TEMP/v7-reports/package/THIRD_PARTY_LOCK.candidate.json"
+          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:assembleDebug >"$RUNNER_TEMP/v7-reports/assemble.log" 2>&1 || { echo "Assembly blocked; encrypted evidence retained."; exit 1; }
+          cp LICENSE_GATE_RESULT.md "$RUNNER_TEMP/v7-reports/license-gradle-prebuild.md"
+          git diff --quiet HEAD -- . ':!LICENSE_GATE_RESULT.md' ':!THIRD_PARTY_LOCK.json'
+          git restore --source=HEAD -- LICENSE_GATE_RESULT.md
+          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
+          cmp THIRD_PARTY_LOCK.json "$RUNNER_TEMP/v7-reports/package/THIRD_PARTY_LOCK.candidate.json"
+          echo "Single assembly completed; independent verification follows."
+      - name: Verify new signed APK, whole-package licenses and frozen inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          python3 ci/v7_test_apk_032.py verify --inventory build/assistant-gate/runtime.json --build-tools "$ANDROID_HOME/build-tools/36.0.0" --out "$RUNNER_TEMP/v7-reports/package" --apk "$apk" >"$RUNNER_TEMP/v7-reports/package-verify.log" 2>&1 || { echo "Whole-package verification blocked; no APK delivery."; exit 1; }
+          python3 ci/assistant_release_gate.py build/assistant-gate/runtime.json --apk "$apk" --build-id "0.1.32-postpackage" --report "$RUNNER_TEMP/v7-reports/license-postpackage.md" >"$RUNNER_TEMP/v7-reports/license-postpackage.log" 2>&1
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
           cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          git diff --quiet HEAD -- .
-          test -z "$(find app/build diagnostics/build reminderdata/build -type f -name '*.apk' -print -quit)"
-          echo "Frozen source verified; no APK generated."
-          test "${{ steps.integrity.outcome }}" = success
-          test "${{ steps.derived.outcome }}" = success
-          test "${{ steps.history.outcome }}" = success
-          test "${{ steps.structural.outcome }}" = success
-          test "${{ steps.evidencegate.outcome }}" = success
-          test "${{ steps.full.outcome }}" = success
-          test "${{ steps.lint.outcome }}" = success
-          test "${{ steps.inventory.outcome }}" = success
-          test "${{ steps.license.outcome }}" = success
+          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
+          cmp THIRD_PARTY_LOCK.json "$RUNNER_TEMP/v7-reports/package/THIRD_PARTY_LOCK.candidate.json"
+          cp "$apk" "$RUNNER_TEMP/v7-reports/Nezabudka-0.1.32-test.apk"
+          echo "Verified test APK retained in encrypted report only."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -450,7 +405,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback031-encrypted-evidence
+          name: feedback032-encrypted-test-apk
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
