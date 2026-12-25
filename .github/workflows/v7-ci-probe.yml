@@ -1,4 +1,4 @@
-name: 032 protected scoped regression - no APK
+name: 032 full functional regression and direct PDF route - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 4224579456cf900664f5085ea8a1a1dae563dd94
+      SOURCE_SHA: dc173ab31cedbacddc0b0613621bb4792ecd5755
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 4224579456cf900664f5085ea8a1a1dae563dd94
+          ref: dc173ab31cedbacddc0b0613621bb4792ecd5755
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -249,7 +249,7 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Compile and run combined targeted regressions
+      - name: Verify direct PDF gate and run full functional regression
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
@@ -257,55 +257,37 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          filters=(
-            --tests 'com.nezabudka.testharness.DiagnosticScreenDataTest'
-            --tests 'com.nezabudka.testharness.FinalAssistantDialogTest'
-            --tests 'com.nezabudka.testharness.FinalCalendarCorelScreenContractTest'
-            --tests 'com.nezabudka.testharness.FinalCardSwipeUiTest'
-            --tests 'com.nezabudka.testharness.FinalDiagnosticCentreExportTest'
-            --tests 'com.nezabudka.testharness.FinalDiagnosticGeometryTest'
-            --tests 'com.nezabudka.testharness.FinalDiagnosticHostChecksTest'
-            --tests 'com.nezabudka.testharness.FinalDiagnosticScreenBindingTest'
-            --tests 'com.nezabudka.testharness.FinalDiagnosticV7UiTest'
-            --tests 'com.nezabudka.testharness.FinalEditorIntegration20261129Test'
-            --tests 'com.nezabudka.testharness.FinalInstructionV7UiTest'
-            --tests 'com.nezabudka.testharness.FinalMemoLinkUiTest'
-            --tests 'com.nezabudka.testharness.FinalMixedMemoUiTest'
-            --tests 'com.nezabudka.testharness.FinalOwner031UiTest'
-            --tests 'com.nezabudka.testharness.FinalOwner032UiTest'
-            --tests 'com.nezabudka.testharness.FinalRepeatContractTest'
-            --tests 'com.nezabudka.testharness.FinalSettingsContextVoiceUiTest'
-            --tests 'com.nezabudka.testharness.FinalSettingsDisclosureMatrixTest'
-            --tests 'com.nezabudka.testharness.FinalVerticalSpacingTest'
-            --tests 'com.nezabudka.testharness.FinalDiagnosticPlacementReviewTest'
-            --tests 'com.nezabudka.testharness.FinalDiagnosticScreensTest'
-            --tests 'com.nezabudka.testharness.FinalDisclosureInteraction20261206Test'
-            --tests 'com.nezabudka.testharness.FinalDisclosureUiTest'
-            --tests 'com.nezabudka.testharness.FinalFeedback029V7UiTest'
-            --tests 'com.nezabudka.testharness.FinalFeedback12IsolationTest'
-          )
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest "${filters[@]}" >"$RUNNER_TEMP/v7-reports/targeted.log" 2>&1
+          (
+            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_reference_check.py' &&
+            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_direct_gate_entry.py' &&
+            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_pdf_review.py'
+          ) >"$RUNNER_TEMP/v7-reports/direct-gate-unit.log" 2>&1
+          python_status=$?
+          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest :app:lintDebug >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
           status=$?
           set -e
-          if [ -d app/build/test-results/testDebugUnitTest ]; then
-            cp -a app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/unit-results"
+          printf '%s\n' "$python_status" >"$RUNNER_TEMP/v7-reports/direct-gate-unit-exit.txt"
+          printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/gradle-exit.txt"
+          for module in app diagnostics reminderdata; do
+            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
+              mkdir -p "$RUNNER_TEMP/v7-reports/full-$module"
+              cp -a "$module/build/test-results/testDebugUnitTest/." "$RUNNER_TEMP/v7-reports/full-$module/"
+            fi
+          done
+          if [ -d app/build/reports ]; then
+            find app/build/reports -maxdepth 1 -type f -name 'lint-results*' -exec cp '{}' "$RUNNER_TEMP/v7-reports/" ';'
           fi
-          python3 - <<'PY'
-          import os, json, xml.etree.ElementTree as ET
-          from pathlib import Path
-          root=Path(os.environ["RUNNER_TEMP"],"v7-reports")
-          totals=dict(tests=0,failures=0,errors=0,skipped=0,classes=0)
-          for p in sorted((root/"unit-results").glob("TEST-*.xml")):
-              s=ET.parse(p).getroot()
-              totals["classes"]+=1
-              for k in ("tests","failures","errors","skipped"): totals[k]+=int(s.get(k,"0"))
-          (root/"test-counts.json").write_text(json.dumps(totals))
-          print("Targeted tests:",json.dumps(totals))
-          assert totals["classes"]==25 and totals["tests"]>=184 and not any(totals[k] for k in ("failures","errors","skipped")), "Incomplete or failed targeted regression"
-          PY
-          if [ "$status" -ne 0 ]; then echo "Targeted regression failed; encrypted evidence retained."; exit "$status"; fi
-          echo "Targeted Gradle execution completed."
+          cat >"$RUNNER_TEMP/v7-reports/expected-functional-inventory.json" <<'JSON'
+          {"modules":{"app":{"expected_count":1636,"expected_sha256":"632196bcebf32de94e7dff90d605db2184beddbe774404d283ab22635fc92f07"},"diagnostics":{"expected_count":10,"expected_sha256":"194b87fa1ebea653cc10a0fdd919707e4cc5b18f9fd3d6c3e16a3dc8498234d9"},"reminderdata":{"expected_count":19,"expected_sha256":"9faec47027ede712c5c7a65127b1a82c08e4568814c84e4e57abd1e6cab69223"}}}
+          JSON
+          echo "Direct PDF gate unit exit: $python_status"
+          set +e
+          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$status" --expected-inventory "$RUNNER_TEMP/v7-reports/expected-functional-inventory.json"
+          inventory_status=$?
+          set -e
+          test "$python_status" = 0 && test "$inventory_status" = 0
+          echo "Full functional regression completed; separate visual acceptance NOT_RUN."
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
@@ -368,7 +350,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback032-scope-encrypted-evidence
+          name: feedback032-final-functional-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
