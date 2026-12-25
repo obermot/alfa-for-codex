@@ -1,4 +1,4 @@
-name: Isolated private voice targeted delta, no APK
+name: Isolated private voice targeted final delta, no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SOURCE_SHA: fd73f7efbf28371e6235b2c59d78ba0697055ee2
+      SOURCE_SHA: c0fbe8a180aac752bfd3c75f033d8cb99458612d
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -235,8 +235,8 @@ jobs:
           export PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1
           (
             python3 ci/generate_trigger_data.py --check
-            python3 docs/research/nde-personal-voice-20261225/private-ci-delta/test_targeted_gate.py
-            python3 docs/research/nde-personal-voice-20261225/private-ci-delta/run-targeted.py "$RUNNER_TEMP/v7-ksp.init.gradle" "$RUNNER_TEMP/v7-reports"
+            python3 docs/research/nde-personal-voice-20261225/private-ci-final/test_targeted_gate.py
+            python3 docs/research/nde-personal-voice-20261225/private-ci-final/run-targeted.py "$RUNNER_TEMP/v7-ksp.init.gradle" "$RUNNER_TEMP/v7-reports"
           ) >"$RUNNER_TEMP/v7-reports/targeted-wrapper.log" 2>&1 || { echo "Targeted gate failed; details encrypted."; exit 1; }
           echo "Targeted gate passed."
       - name: Print bounded aggregate and verify frozen checkout
@@ -309,7 +309,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nde-personal-voice-delta-encrypted-evidence
+          name: nde-personal-voice-final-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
