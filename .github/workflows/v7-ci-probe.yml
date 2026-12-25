@@ -1,22 +1,22 @@
-name: 032 integrated final functional regression - no APK
+name: Dot voice isolated functional regression - no APK
 on:
   push:
     branches:
-      - assistant/ui-regression-20261225
+      - assistant/dot-voice-integration-20261225
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: feedback-032-ui-isolated-verification
+  group: dot-voice-isolated-verification-20261225
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 6f24f027ebef6e7d2ae575c66e157545ab8601f3
+      SOURCE_SHA: 7c5232c768df599b7dabc2f5a7b417dc65131de9
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 6f24f027ebef6e7d2ae575c66e157545ab8601f3
+          ref: 7c5232c768df599b7dabc2f5a7b417dc65131de9
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -278,15 +278,15 @@ jobs:
           if [ -d app/build/reports ]; then
             find app/build/reports -maxdepth 1 -type f -name 'lint-results*' -exec cp '{}' "$RUNNER_TEMP/v7-reports/" ';'
           fi
-          cat >"$RUNNER_TEMP/v7-reports/expected-functional-inventory.json" <<'JSON'
-          {"modules":{"app":{"expected_count":1637,"expected_sha256":"95bd67389974c9d860e5438424fd240f4145acd46faea5c5734c61982132476f"},"diagnostics":{"expected_count":17,"expected_sha256":"81d8d7f8d468d1ea97541e2b985b2d3599b5edb9fa538acdcf6fc8fe263d49f9"},"reminderdata":{"expected_count":19,"expected_sha256":"9faec47027ede712c5c7a65127b1a82c08e4568814c84e4e57abd1e6cab69223"}}}
-          JSON
           echo "Direct PDF gate unit exit: $python_status"
           set +e
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$status" --expected-inventory "$RUNNER_TEMP/v7-reports/expected-functional-inventory.json"
+          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$status"
+          regression_status=$?
+          python3 docs/feedback-0.1.32/dot-voice-integration/verify_inventory.py "$RUNNER_TEMP/v7-reports"
           inventory_status=$?
           set -e
           test "$python_status" = 0
+          test "$regression_status" = 0
           test "$inventory_status" = 0
           echo "Full functional regression completed; separate visual acceptance NOT_RUN."
       - name: Verify frozen checkout and no APK
@@ -351,7 +351,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback032-integrated-final-encrypted-evidence
+          name: dot-voice-isolated-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
