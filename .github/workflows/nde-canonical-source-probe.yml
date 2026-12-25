@@ -1,0 +1,41 @@
+name: NDE canonical private source access probe
+on:
+  push:
+    branches:
+      - research/nde-verification-20261225
+    paths:
+      - .github/workflows/nde-canonical-source-probe.yml
+permissions:
+  contents: read
+concurrency:
+  group: nde-canonical-source-probe-20261226
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Read pinned canonical NDE source without retaining credentials
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/NDE-framework
+          ref: b4af2848737ba1022e97c53ac508a33fe73bdce3
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: nde-canonical
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            docs/research/nde-regression-protection-20261225/project-bridge/assemble_agent_kit.py
+            docs/research/nde-regression-protection-20261225/alpha-dispatch/delta.zip.b64
+            docs/research/nde-regression-protection-20261225/alpha-dispatch/request.json
+      - name: Verify exact copied bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C nde-canonical rev-parse HEAD)" = b4af2848737ba1022e97c53ac508a33fe73bdce3
+          cd nde-canonical/docs/research/nde-regression-protection-20261225
+          test "$(git hash-object project-bridge/assemble_agent_kit.py)" = 91422eb13d1c59bac5f13bf92427ef95e49ee2a4
+          test "$(git hash-object alpha-dispatch/delta.zip.b64)" = a3962c784e819bcff82d4361721c4dd480944cc9
+          test "$(git hash-object alpha-dispatch/request.json)" = 00fdf19d533171d22f84a2d28baab0b173562c97
+          echo "NDE_CANONICAL_READ_PASS"
