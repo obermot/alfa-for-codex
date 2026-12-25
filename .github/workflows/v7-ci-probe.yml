@@ -1,22 +1,22 @@
-name: 032 common runtime name renderer then full functional regression - no APK
+name: 032 name alignment cursor-off verification - no APK
 on:
   push:
     branches:
-      - assistant/ui-regression-20261225
+      - assistant/name-alignment-20261225
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: feedback-032-ui-isolated-verification
+  group: feedback-032-name-alignment-isolated
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: a7b5e7bc86a3c7b3f5fe8a9306223bec5638cd2c
+      SOURCE_SHA: e48ebcc07575bc4b620a04c95f03813575862b89
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: a7b5e7bc86a3c7b3f5fe8a9306223bec5638cd2c
+          ref: e48ebcc07575bc4b620a04c95f03813575862b89
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
