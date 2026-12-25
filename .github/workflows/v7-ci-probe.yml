@@ -1,22 +1,22 @@
-name: Dot voice isolated functional regression - no APK
+name: Personal voice P2 isolated pre-UI verification - no APK
 on:
   push:
     branches:
-      - assistant/dot-voice-integration-20261225
+      - assistant/personal-voice-p2-20261225
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: dot-voice-isolated-verification-20261225
+  group: personal-voice-p2-isolated-verification-20261225
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 39ef5a1e001f93f41494718bd84e9022a68f1466
+      SOURCE_SHA: 2d4d7509a5fd6a4934e9670df857fba4d823cde6
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 39ef5a1e001f93f41494718bd84e9022a68f1466
+          ref: 2d4d7509a5fd6a4934e9670df857fba4d823cde6
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -175,8 +175,8 @@ jobs:
           umask 077
           python3 -m venv "$RUNNER_TEMP/v7-py"
           "$RUNNER_TEMP/v7-py/bin/pip" install --disable-pip-version-check "PyMuPDF==1.25.5" "Pillow==11.3.0" "numpy==2.2.6" >"$RUNNER_TEMP/v7-reports/python-deps.log" 2>&1 || { echo "Diagnostic dependencies unavailable."; exit 1; }
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "Source integrity failed."; exit 1; }
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint.txt"
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --structure-only >"$RUNNER_TEMP/v7-reports/source-integrity.log" 2>&1 || { echo "Source integrity failed; targeted test evidence is separate, not acceptance."; exit 1; }
           python3 - <<'PY'
           from pathlib import Path
           import hashlib,json,os
@@ -199,6 +199,7 @@ jobs:
           (
             python3 ci/embed_diagnostic_reference.py --check
             python3 ci/generate_trigger_data.py --check
+            node ci/nde_sync_contract_map.js --check
           ) >"$RUNNER_TEMP/v7-reports/derived-reference-check.log" 2>&1 || { echo "Derived reference check failed; encrypted report retained."; exit 1; }
           echo "Derived diagnostic reference and trigger dictionary verified."
       - name: Configure the unchanged pinned KSP implementation
@@ -249,46 +250,19 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Verify direct PDF gate and run full functional regression
+      - name: Run isolated P2 and protected-route targeted tests
         id: regression
-        if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
+        # Independent evidence may be collected if the immutable mandated base's
+        # existing source/derived gate fails. The final gate below still requires
+        # every integrity/derived/targeted result to pass; no acceptance bypass.
+        if: steps.ksp.outcome == 'success'
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          set +e
-          (
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_reference_check.py' &&
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_direct_gate_entry.py' &&
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_pdf_review.py'
-          ) >"$RUNNER_TEMP/v7-reports/direct-gate-unit.log" 2>&1
-          python_status=$?
-          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest :app:lintDebug >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          status=$?
-          set -e
-          printf '%s\n' "$python_status" >"$RUNNER_TEMP/v7-reports/direct-gate-unit-exit.txt"
-          printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/gradle-exit.txt"
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              mkdir -p "$RUNNER_TEMP/v7-reports/full-$module"
-              cp -a "$module/build/test-results/testDebugUnitTest/." "$RUNNER_TEMP/v7-reports/full-$module/"
-            fi
-          done
-          if [ -d app/build/reports ]; then
-            find app/build/reports -maxdepth 1 -type f -name 'lint-results*' -exec cp '{}' "$RUNNER_TEMP/v7-reports/" ';'
-          fi
-          echo "Direct PDF gate unit exit: $python_status"
-          set +e
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$status"
-          regression_status=$?
-          python3 docs/feedback-0.1.32/dot-voice-integration/verify_inventory.py "$RUNNER_TEMP/v7-reports"
-          inventory_status=$?
-          set -e
-          test "$python_status" = 0
-          test "$regression_status" = 0
-          test "$inventory_status" = 0
-          echo "Full functional regression completed; separate visual acceptance NOT_RUN."
+          python3 docs/feedback-0.1.32/personal-voice-p2/run_targeted.py "$RUNNER_TEMP/v7-reports" "$RUNNER_TEMP/v7-ksp.init.gradle"
+          echo "Targeted evidence complete; UI approval, integration and physical acceptance remain separate."
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
@@ -351,7 +325,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: dot-voice-isolated-encrypted-evidence
+          name: personal-voice-p2-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
