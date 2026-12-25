@@ -1,4 +1,4 @@
-name: 032 combined UI and diagnostics regression - no APK
+name: 032 combined UI and diagnostics regression after map synchronization - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 877ae2d1ac0ef9bca189564cc50dac8c2f91755d
+      SOURCE_SHA: 5a672f50bd846a51fd94371437a217a622ad8537
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 877ae2d1ac0ef9bca189564cc50dac8c2f91755d
+          ref: 5a672f50bd846a51fd94371437a217a622ad8537
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
