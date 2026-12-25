@@ -1,4 +1,4 @@
-name: 032 full functional regression and direct PDF route - no APK
+name: 032 name alignment gate then complete functional regression - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: dc173ab31cedbacddc0b0613621bb4792ecd5755
+      SOURCE_SHA: 125e4123462e827abb81d7d19a62469e38d89d59
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: dc173ab31cedbacddc0b0613621bb4792ecd5755
+          ref: 125e4123462e827abb81d7d19a62469e38d89d59
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -249,9 +249,35 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
+      - name: Verify the remaining name alignment before full regression
+        id: name_gate
+        if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          set +e
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests 'com.nezabudka.testharness.FinalFeedback029V7UiTest.enteringSettingsNameKeepsTheFirstCharacterAtItsClosedPosition' >"$RUNNER_TEMP/v7-reports/name-gate.log" 2>&1
+          status=$?
+          set -e
+          printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/name-gate-exit.txt"
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            cp -a app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/name-gate-xml"
+          fi
+          python3 - <<'PY'
+          import os, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"],"v7-reports")
+          cases=[c for f in (root/"name-gate-xml").glob("TEST-*.xml") for c in ET.parse(f).getroot().findall("testcase")]
+          ok=(len(cases)==1 and cases[0].get("classname")=="com.nezabudka.testharness.FinalFeedback029V7UiTest" and cases[0].get("name")=="enteringSettingsNameKeepsTheFirstCharacterAtItsClosedPosition" and not any(cases[0].find(x) is not None for x in ("failure","error","skipped")) and (root/"name-gate-exit.txt").read_text().strip()=="0")
+          print("Remaining name alignment gate:", "PASS" if ok else "FAIL")
+          if not ok: raise SystemExit(1)
+          PY
+          test "$status" = 0
       - name: Verify direct PDF gate and run full functional regression
         id: regression
-        if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
+        if: steps.name_gate.outcome == 'success'
         continue-on-error: true
         shell: bash
         run: |
@@ -286,7 +312,8 @@ jobs:
           python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$status" --expected-inventory "$RUNNER_TEMP/v7-reports/expected-functional-inventory.json"
           inventory_status=$?
           set -e
-          test "$python_status" = 0 && test "$inventory_status" = 0
+          test "$python_status" = 0
+          test "$inventory_status" = 0
           echo "Full functional regression completed; separate visual acceptance NOT_RUN."
       - name: Verify frozen checkout and no APK
         if: always()
@@ -350,7 +377,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback032-final-functional-encrypted-evidence
+          name: feedback032-name-gated-functional-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
