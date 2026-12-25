@@ -1,22 +1,22 @@
-name: 033 full current voice coverage and signed test APK
+name: 033 full verification and signed test APK - P2 excluded
 on:
   push:
     branches:
-      - assistant/ui-regression-20261225
+      - assistant/ui-regression-release-033-no-p2-20261226
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: feedback-032-ui-isolated-verification
+  group: feedback-033-signed-test-apk-no-p2
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: d6fbf0522e8810f5111e9671bdbf2f03535212da
+      SOURCE_SHA: 5d2e51bd2a3c26ce841c20ab0f32e68d91758fa6
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,10 +133,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: d6fbf0522e8810f5111e9671bdbf2f03535212da
+          ref: 5d2e51bd2a3c26ce841c20ab0f32e68d91758fa6
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
-          fetch-depth: 1
+          fetch-depth: 0
       - name: Prepare isolated toolchain
         shell: bash
         run: |
@@ -199,6 +199,7 @@ jobs:
           (
             python3 ci/embed_diagnostic_reference.py --check
             python3 ci/generate_trigger_data.py --check
+            node ci/nde_sync_contract_map.js --check
           ) >"$RUNNER_TEMP/v7-reports/derived-reference-check.log" 2>&1 || { echo "Derived reference check failed; encrypted report retained."; exit 1; }
           echo "Derived diagnostic reference and trigger dictionary verified."
       - name: Configure the unchanged pinned KSP implementation
@@ -249,6 +250,37 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
+      - name: Verify P2 exclusion and complete voice manual-control source scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY' >"$RUNNER_TEMP/v7-reports/voice-p2-exclusion.json"
+          import json, re
+          from pathlib import Path
+          plan = json.loads(Path("docs/releases/0.1.33/PLAN.json").read_text())
+          assert plan["dot"] == "P1_P3_AND_DAILY_EXCEPT_TRANSFERRED_P2_DEFERRED_BY_OWNER"
+          assert not plan["hold"]["newAuthorizationRequired"]
+          roots = [Path(m) / "src/main" for m in ("app", "diagnostics", "reminderdata")]
+          forbidden_paths = re.compile(r"personalvoice|personal_voice|personal-voice|aliasbook|aliasstore|personal(?:voice|dictionary|alias)|selflearning|trainingmode", re.I)
+          forbidden_source = re.compile(r"\b(?:FinalPersonalVoice\w*|PersonalVoiceController|AndroidAliasStore|AliasBook|personalVoice\w*|personalDictionary\w*|personalAlias\w*|selfLearning\w*|trainingMode\w*|learningMode\w*)\b|самообуч\w*|самонавчан\w*|(?:личн\w*|персональн\w*)\s+слов(?:ар\w*|ник\w*)|personal\s+(?:dictionary|aliases|lexicon)|self[- ]learning|(?:edit|reset|manage|clear|enable|disable|train)\s+(?:the\s+)?(?:personal\s+)?(?:dictionary|aliases)|(?:сброс|сбросить|редактировать|управлять|очистить|обучение)\s+(?:личн\w+\s+)?словар\w*|(?:скинути|редагувати|очистити)\s+словник", re.I)
+          findings = []
+          count = 0
+          for root in roots:
+              for f in sorted(root.rglob("*")):
+                  if not f.is_file(): continue
+                  rel = f.as_posix()
+                  if forbidden_paths.search(rel): findings.append({"path":rel,"kind":"P2_PATH"})
+                  if f.suffix.lower() not in {".kt",".java",".xml",".json",".txt"}: continue
+                  if "/third_party/" in rel: continue
+                  if "/assets/" in rel and not f.name.startswith("final_instruction"): continue
+                  count += 1
+                  for i,line in enumerate(f.read_text(encoding="utf-8").splitlines(),1):
+                      if forbidden_source.search(line): findings.append({"path":rel,"line":i,"kind":"MANUAL_OR_PERSONAL_LEARNING_MARKER"})
+          print(json.dumps({"files_scanned":count,"forbidden_findings":findings,"p2":"EXCLUDED","ordinary_local_voice_controls":"PRESERVED"},ensure_ascii=False,indent=2))
+          assert count > 0 and not findings, "Unexpected personalization/manual-control marker; inspect encrypted evidence"
+          PY
+          echo "P2 exclusion and voice manual-control source scan passed."
       - name: Verify direct PDF gate and run full functional regression
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
@@ -279,7 +311,7 @@ jobs:
             find app/build/reports -maxdepth 1 -type f -name 'lint-results*' -exec cp '{}' "$RUNNER_TEMP/v7-reports/" ';'
           fi
           cat >"$RUNNER_TEMP/v7-reports/expected-functional-inventory.json" <<'JSON'
-          {"modules":{"app":{"expected_count":1637,"expected_sha256":"95bd67389974c9d860e5438424fd240f4145acd46faea5c5734c61982132476f"},"diagnostics":{"expected_count":17,"expected_sha256":"81d8d7f8d468d1ea97541e2b985b2d3599b5edb9fa538acdcf6fc8fe263d49f9"},"reminderdata":{"expected_count":19,"expected_sha256":"9faec47027ede712c5c7a65127b1a82c08e4568814c84e4e57abd1e6cab69223"}}}
+          {"modules":{"app":{"expected_count":1713,"expected_sha256":"793452d49d5160646a10023b458dfa2a045148e3d4c0c502d4838b4776dad08e"},"diagnostics":{"expected_count":17,"expected_sha256":"81d8d7f8d468d1ea97541e2b985b2d3599b5edb9fa538acdcf6fc8fe263d49f9"},"reminderdata":{"expected_count":19,"expected_sha256":"9faec47027ede712c5c7a65127b1a82c08e4568814c84e4e57abd1e6cab69223"}}}
           JSON
           echo "Direct PDF gate unit exit: $python_status"
           set +e
@@ -499,7 +531,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback033-encrypted-test-apk
+          name: feedback033-no-p2-encrypted-test-apk
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
