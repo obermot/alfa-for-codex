@@ -1,4 +1,4 @@
-name: 031 exact current-base oracle - no APK
+name: 031 targeted voice candidate and affected regressions - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: c2ac7a62d7274f89cfb301873591dddf9cad745b
+      SOURCE_SHA: 34c0a955abfead0b09d200c7ef7bd9820a6f517d
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: c2ac7a62d7274f89cfb301873591dddf9cad745b
+          ref: 34c0a955abfead0b09d200c7ef7bd9820a6f517d
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -249,16 +249,16 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Run exact current-base oracle without APK
+      - name: Run voice candidate and exact affected regressions without APK
         id: oracle
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          python3 ci/voice_current_admission.py --phase baseline >"$RUNNER_TEMP/v7-reports/voice-oracle.log" 2>&1 || { echo "Oracle execution blocked; encrypted evidence retained."; exit 1; }
+          python3 ci/voice_current_admission.py --phase candidate >"$RUNNER_TEMP/v7-reports/voice-oracle.log" 2>&1 || { echo "Oracle execution blocked; encrypted evidence retained."; exit 1; }
           grep -E '^Voice oracle counts: \{"pass": [0-9]+, "failure": [0-9]+, "error": [0-9]+, "skipped": [0-9]+\}$' "$RUNNER_TEMP/v7-reports/voice-oracle.log"
-          echo "Baseline evidence captured; no candidate admission."
+          echo "Candidate targeted gate completed; full integration and device acceptance remain separate."
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
