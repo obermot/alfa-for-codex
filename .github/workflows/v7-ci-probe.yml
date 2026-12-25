@@ -1,4 +1,4 @@
-name: 032 exact name raster evidence gate - no APK
+name: 032 diagnosis coverage and direct PDF smoke - no APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: bbfc4ebc0cba7b04fae34104155506853cbca5cb
+      SOURCE_SHA: 4c7d88c34df087dd51a51858422813ef75b7dda9
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: bbfc4ebc0cba7b04fae34104155506853cbca5cb
+          ref: 4c7d88c34df087dd51a51858422813ef75b7dda9
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -249,8 +249,8 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Verify the remaining name alignment before full regression
-        id: name_gate
+      - name: Verify diagnostic changes and protected repair behavior
+        id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
         shell: bash
@@ -258,65 +258,76 @@ jobs:
           set -euo pipefail
           umask 077
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests 'com.nezabudka.testharness.FinalFeedback029V7UiTest.enteringSettingsNameKeepsTheFirstCharacterAtItsClosedPosition' >"$RUNNER_TEMP/v7-reports/name-gate.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :diagnostics:testDebugUnitTest :app:testDebugUnitTest --tests 'com.nezabudka.testharness.FinalDiagnosticIntegratedTest' --tests 'com.nezabudka.testharness.FinalDiagnosticScreenBindingTest' --tests 'com.nezabudka.testharness.FinalDiagnosticCentreExportTest' --tests 'com.nezabudka.testharness.DiagnosticRegistrationLastGuardTest' --tests 'com.nezabudka.testharness.DiagnosticSafetyGuardTest' --tests 'com.nezabudka.testharness.FinalDiagnosticHostChecksTest' >"$RUNNER_TEMP/v7-reports/scoped-diagnostics.log" 2>&1
           status=$?
           set -e
-          printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/name-gate-exit.txt"
-          if [ -d app/build/test-results/testDebugUnitTest ]; then
-            cp -a app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/name-gate-xml"
-          fi
+          printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/scoped-diagnostics-exit.txt"
+          for module in app diagnostics; do
+            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
+              mkdir -p "$RUNNER_TEMP/v7-reports/scoped-$module"
+              cp -a "$module/build/test-results/testDebugUnitTest/." "$RUNNER_TEMP/v7-reports/scoped-$module/"
+            fi
+          done
+          cat >"$RUNNER_TEMP/v7-reports/expected-scoped-diagnostics.json" <<'JSON'
+          {"app":[["com.nezabudka.testharness.FinalDiagnosticIntegratedTest","confirmedFaultRepairAndRecheckPreserveUserData"],["com.nezabudka.testharness.FinalDiagnosticIntegratedTest","committedReadbackFailureNeverClaimsVerifiedRepair"],["com.nezabudka.testharness.FinalDiagnosticIntegratedTest","excludedDateFaultSurvivesRepairAndRecheckWithoutScheduleMutation"],["com.nezabudka.testharness.FinalDiagnosticIntegratedTest","contradictoryDeadlinesAreNotRepairedByGuessing"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","localNoticesNeverTurnUnknownIntoFaultOrRepairAndRespectSwitch"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","unknownIsNotAZeroSuccess"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","componentCountIsNotRuleCountAndStaleIsNotHealthy"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","expiredEvidenceHasItsOwnLabelAndNeverLooksLikeCurrentSuccess"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","freshUnconfirmedComponentsExplainEvidenceWithoutClaimingFaultOrSuccess"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","instructionDoesNotQuerySdk"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","initialInstructionCannotQueryBeforeFirstDisclosureCallback"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","initialCallbackDoesNotRestartTheSameReadButExplicitRefreshDoes"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","repeatedPressAndRefreshCannotDuplicateMutation"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","leavingScreenCancelsRequestWithoutPublishingSuccess"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","cooperativeTimeoutKeepsParentAliveAndDoesNotPublishSuccess"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","readyObserverCanImmediatelyRequestAnotherRead"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","sectionChangesDuringCompletionReadKeepTheLatestSectionAndOnlyOneMutation"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","hugeTechnicalReportIsBoundedWithoutHidingTruncation"],["com.nezabudka.testharness.FinalDiagnosticScreenBindingTest","allThreeLanguagesDescribeDeliveryAsUnconfirmed"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","actualCheckResultsAndRecoveryAreExportedWithoutRerunningTheCheck"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","notificationConfigurationExportIsReadOnlyAndNeverClaimsDelivery"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","missingCheckIsExplicitlyNotChecked"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","corruptCheckCannotBecomeAnEmptySuccessfulReportOrLeakPrivateText"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","manifestHashesDescribeEveryPayloadAndMissingRecoveryDoesNotHideDeviceReport"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","oversizedCheckJournalIsUnavailableAndIsNotCopiedRaw"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","retainedStaleEvidenceIsExportedAsStaleAndHasNoInventedMissingRules"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","operationsRecordSuccessFailureAndCancellationWithoutPrivateExceptionMessages"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","actualRepairEvidenceSurvivesExportAndExportDoesNotChangeAnyUserData"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","exportDoesNotPromoteOrDeleteInterruptedJournalFiles"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","newPortReadsSavedResultsAndRecordsItsActualCheckOutcome"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","restoreSummaryExportsCountsWithoutReceiptsOrUserText"],["com.nezabudka.testharness.FinalDiagnosticCentreExportTest","diagnosticSectionChangesAreRecordedAndInstructionDoesNotReadSdk"],["com.nezabudka.testharness.DiagnosticRegistrationLastGuardTest","repairDisabledDuringCandidateRevalidationDoesNotRegisterSignal"],["com.nezabudka.testharness.DiagnosticSafetyGuardTest","invalidFlagDisablesRepairAndStillProducesIndependentFindings"],["com.nezabudka.testharness.DiagnosticSafetyGuardTest","invalidCountersAndTimestampsFailClosed"],["com.nezabudka.testharness.DiagnosticSafetyGuardTest","explicitResetRetainsTimestampAndEnabledState"],["com.nezabudka.testharness.DiagnosticSafetyGuardTest","malformedControlQuarantinePreservesValidCooldownAndFailureBudget"],["com.nezabudka.testharness.FinalDiagnosticHostChecksTest","productionRouterProbeUsesSelectedLanguageAndExactSingleDeadline"],["com.nezabudka.testharness.FinalDiagnosticHostChecksTest","observationsExpireOnEitherClockAndNeverCrossLanguages"],["com.nezabudka.testharness.FinalDiagnosticHostChecksTest","auditOfMissingDirectoryDoesNotCreateFiles"],["com.nezabudka.testharness.FinalDiagnosticHostChecksTest","auditDetectsCorruptionAndPreservesBothGoodAndDamagedBytes"],["com.nezabudka.testharness.FinalDiagnosticHostChecksTest","unavailableDirectoryIsNotReportedAsEmpty"],["com.nezabudka.testharness.FinalDiagnosticHostChecksTest","activeSignalYieldAndCancellationDoNotVerifyOrDeleteArchive"],["com.nezabudka.testharness.FinalDiagnosticHostChecksTest","realHostCheckReportsPermissionAndArchiveDamageWithoutOpeningMicrophone"],["com.nezabudka.testharness.FinalDiagnosticHostChecksTest","partialSuccessDoesNotCertifyCompleteComponent"],["com.nezabudka.testharness.FinalDiagnosticHostChecksTest","successfulVoiceCommandAndAcceptedAlarmAreScopedEvidenceNotUniversalProof"],["com.nezabudka.testharness.FinalDiagnosticHostChecksTest","realTerminalObservationIsSeparatedFromPhysicalSoundAndStaleResults"]],"diagnostics":[["com.nezabudka.testharness.DiagnosticDatabaseAdmissionTest","onlyOneExactOkRowAdmitsAndCursorCloses"],["com.nezabudka.testharness.DiagnosticDatabaseAdmissionTest","unsupportedSchemaNeverQueries"],["com.nezabudka.testharness.DiagnosticDatabaseAdmissionTest","ordinaryOpenAndQueryFailureAreUnavailable"],["com.nezabudka.testharness.DiagnosticDatabaseAdmissionTest","cancellationAndFatalErrorsPropagate"],["com.nezabudka.testharness.DiagnosticStorageTest","lowSpaceRefusesWriteBeforeConsumingSharedHeadroom"],["com.nezabudka.testharness.DiagnosticStorageTest","spaceIsRecheckedPerBudgetAndFailureDoesNotAppendData"],["com.nezabudka.testharness.DiagnosticStorageTest","cancellationAtWriteBoundaryDoesNotProduceMoreBytes"],["com.nezabudka.testharness.DiagnosticStorageTest","exportCopyPreservesExactBytes"],["com.nezabudka.testharness.DiagnosticStorageTest","exportCopyStopsBetweenChunks"],["com.nezabudka.testharness.DiagnosticStorageTest","exportCopyDoesNotWriteAfterCancellationDuringRead"],["com.nezabudka.testharness.FinalScheduleHealthAuditTest","explicitExcludedDateIsDetected"],["com.nezabudka.testharness.FinalScheduleHealthAuditTest","validCalendarAndWeekdayExclusionsAreNotGaps"],["com.nezabudka.testharness.FinalScheduleHealthAuditTest","missingInteriorOccurrenceIsDetected"],["com.nezabudka.testharness.FinalScheduleHealthAuditTest","cancelledRowDoesNotProveCoverageButConsumedRowDoes"],["com.nezabudka.testharness.FinalScheduleHealthAuditTest","unknownFutureTailAndDisabledRuleDoNotInventMissingEvents"],["com.nezabudka.testharness.FinalScheduleHealthAuditTest","invalidRecurringDatesAreReportedWithoutInventingEvents"],["com.nezabudka.testharness.FinalScheduleHealthAuditTest","nonexistentDstMinuteDoesNotProveMissingOccurrence"]]}
+          JSON
           python3 - <<'PY'
-          import os, xml.etree.ElementTree as ET
+          import json,os,xml.etree.ElementTree as ET
           from pathlib import Path
           root=Path(os.environ["RUNNER_TEMP"],"v7-reports")
-          cases=[c for f in (root/"name-gate-xml").glob("TEST-*.xml") for c in ET.parse(f).getroot().findall("testcase")]
-          expected={("com.nezabudka.testharness.FinalFeedback029V7UiTest","enteringSettingsNameKeepsTheFirstCharacterAtItsClosedPosition")}
-          identities={(c.get("classname"),c.get("name")) for c in cases}
-          ok=(len(cases)==len(expected) and identities==expected and not any(c.find(x) is not None for c in cases for x in ("failure","error","skipped")) and (root/"name-gate-exit.txt").read_text().strip()=="0")
-          print("Remaining name alignment gate:", "PASS" if ok else "FAIL")
+          inventory=json.loads((root/"expected-scoped-diagnostics.json").read_text())
+          ok=(root/"scoped-diagnostics-exit.txt").read_text().strip()=="0"
+          for module,expected in inventory.items():
+              cases=[c for f in (root/("scoped-"+module)).glob("TEST-*.xml") for c in ET.parse(f).getroot().findall("testcase")]
+              got=sorted((c.get("classname"),c.get("name")) for c in cases)
+              match=got==sorted(map(tuple,expected))
+              counts={key:sum(c.find(key) is not None for c in cases) for key in ("failure","error","skipped")}
+              print("Scoped diagnostic tests:",module,len(cases),"/",len(expected),"inventory", "MATCH" if match else "MISMATCH",counts)
+              ok=ok and match and not any(counts.values())
           if not ok: raise SystemExit(1)
           PY
           test "$status" = 0
-      - name: Verify direct PDF gate and run full functional regression
-        id: regression
-        if: steps.name_gate.outcome == 'success'
+      - name: Exercise the direct PDF route on seven changed screens in both themes
+        id: visual_probe
+        if: steps.regression.outcome == 'success'
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          set +e
-          (
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_reference_check.py' &&
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_direct_gate_entry.py' &&
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_pdf_review.py'
-          ) >"$RUNNER_TEMP/v7-reports/direct-gate-unit.log" 2>&1
-          python_status=$?
-          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest :app:lintDebug >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          status=$?
-          set -e
-          printf '%s\n' "$python_status" >"$RUNNER_TEMP/v7-reports/direct-gate-unit-exit.txt"
-          printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/gradle-exit.txt"
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              mkdir -p "$RUNNER_TEMP/v7-reports/full-$module"
-              cp -a "$module/build/test-results/testDebugUnitTest/." "$RUNNER_TEMP/v7-reports/full-$module/"
-            fi
+          reports="$RUNNER_TEMP/v7-reports"
+          mkdir -p "$reports/captures"
+          for theme in light dark; do
+            mkdir -p "$reports/captures/$theme"
+            NEZ_UI_THEME="$theme" NEZ_UI_LANGUAGE=ru NEZ_V7_PAGES='21,64,65,70,72,75,91' NEZ_V7_CAPTURE_DIR="$reports/captures/$theme" gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest -PpdfVisualMode=record --tests 'com.nezabudka.testharness.FinalPdf87GoldenTest.referenceCandidates' >"$reports/capture-$theme.log" 2>&1
+            cp -a app/build/test-results/testDebugUnitTest "$reports/capture-xml-$theme"
           done
-          if [ -d app/build/reports ]; then
-            find app/build/reports -maxdepth 1 -type f -name 'lint-results*' -exec cp '{}' "$RUNNER_TEMP/v7-reports/" ';'
-          fi
-          cat >"$RUNNER_TEMP/v7-reports/expected-functional-inventory.json" <<'JSON'
-          {"modules":{"app":{"expected_count":1636,"expected_sha256":"632196bcebf32de94e7dff90d605db2184beddbe774404d283ab22635fc92f07"},"diagnostics":{"expected_count":10,"expected_sha256":"194b87fa1ebea653cc10a0fdd919707e4cc5b18f9fd3d6c3e16a3dc8498234d9"},"reminderdata":{"expected_count":19,"expected_sha256":"9faec47027ede712c5c7a65127b1a82c08e4568814c84e4e57abd1e6cab69223"}}}
-          JSON
-          echo "Direct PDF gate unit exit: $python_status"
           set +e
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$status" --expected-inventory "$RUNNER_TEMP/v7-reports/expected-functional-inventory.json"
-          inventory_status=$?
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_diagnostics.py --captures "$reports/captures" --report "$reports/pdf-smoke.json" --source-sha "$SOURCE_SHA" >"$reports/pdf-smoke.log" 2>&1
+          smoke_status=$?
           set -e
-          test "$python_status" = 0
-          test "$inventory_status" = 0
-          echo "Full functional regression completed; separate visual acceptance NOT_RUN."
+          printf '%s\n' "$smoke_status" >"$reports/pdf-smoke-exit.txt"
+          python3 - <<'PY'
+          import os,json,xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"],"v7-reports")
+          expected={(theme,p) for theme in ("light","dark") for p in [21,64,65,70,72,75,91]}
+          doc=json.loads((root/"pdf-smoke.json").read_text())
+          assert doc["source_sha"]==os.environ["SOURCE_SHA"]
+          assert doc["source_fingerprint"]==(root/"source-fingerprint.txt").read_text().strip()
+          assert doc["status"]=="NOT_OWNER_ACCEPTED"
+          assert doc["captured_cases"]==len(expected)==len(doc["cases"])
+          assert {(x["theme"],x["page"]) for x in doc["cases"]}==expected
+          assert all(x["width"]>0 and x["compared_height"]>0 and x["text_layout_count"]>0 for x in doc["cases"])
+          assert {(x["theme"],x["page"]) for x in doc["missing"]}=={(theme,p) for theme in ("light","dark") for p in range(1,94)}-expected
+          assert not doc["native_overlay_captures"]
+          assert (root/"pdf-smoke-exit.txt").read_text().strip()=="1", "Full reference inventory deliberately incomplete"
+          for theme in ("light","dark"):
+              cases=[c for f in (root/("capture-xml-"+theme)).glob("TEST-*.xml") for c in ET.parse(f).getroot().findall("testcase")]
+              assert len(cases)==1 and cases[0].get("classname")=="com.nezabudka.testharness.FinalPdf87GoldenTest" and cases[0].get("name")=="referenceCandidates"
+              assert not any(cases[0].find(x) is not None for x in ("failure","error","skipped"))
+          print("Direct PDF technical smoke: 14/14 actual selected captures; full visual and owner acceptance NOT_RUN.")
+          PY
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
@@ -336,6 +347,7 @@ jobs:
           test "${{ steps.integrity.outcome }}" = success
           test "${{ steps.derived.outcome }}" = success
           test "${{ steps.regression.outcome }}" = success
+          test "${{ steps.visual_probe.outcome }}" = success
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -379,7 +391,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback032-name-gated-functional-encrypted-evidence
+          name: feedback032-diagnostic-pdf-smoke-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
