@@ -1,0 +1,169 @@
+name: NDE Windows headless CLI verification
+on:
+  push:
+    branches:
+      - research/nde-verification-20261225
+    paths:
+      - .github/workflows/nde-windows-cli.yml
+permissions:
+  contents: read
+concurrency:
+  group: nde-windows-core-20261225
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Checkout pinned private research only
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/nezabudka-for-codex
+          ref: 01b66c89798098f7138a26302602d3d0944b0894
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: nde-research
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            docs/research/nde-regression-protection-20261225/core-contract/core-delta.zip.b64
+            docs/research/nde-regression-protection-20261225/integrated-publication/publication_pilot.py.gz.b64
+            docs/research/nde-regression-protection-20261225/local-execution/queue_pilot.py
+            docs/research/nde-regression-protection-20261225/registry-integration/delta.zip.b64
+            docs/research/nde-regression-protection-20261225/native-patch/delta.zip.b64
+            docs/research/nde-regression-protection-20261225/patch-lifecycle/delta.zip.b64
+            docs/research/nde-regression-protection-20261225/headless-cli/delta.zip.b64
+      - name: Run exact headless CLI test suite
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          python --version
+          git --version
+          python -c 'import sqlite3,platform; print(platform.system(),sqlite3.sqlite_version)'
+          $checkout = Join-Path $env:GITHUB_WORKSPACE 'nde-research'
+          $head = git -C $checkout rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -ne '01b66c89798098f7138a26302602d3d0944b0894') { throw 'PIN_MISMATCH' }
+          $results = Join-Path $env:RUNNER_TEMP 'nde-windows-results'
+          New-Item -Force -ItemType Directory $results | Out-Null
+          $driver = Join-Path $env:RUNNER_TEMP 'nde-windows-driver.py'
+          @'
+          import base64,gzip,hashlib,io,json,os,pathlib,subprocess,sys,zipfile
+          root=pathlib.Path(sys.argv[1]);work=pathlib.Path(sys.argv[2]);work.mkdir(parents=True,exist_ok=True)
+          def sha(data):return hashlib.sha256(data).hexdigest()
+          def blob(data):return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
+          def read(path,expected):
+              print("WINDOWS_STAGE", "READ_"+path.split("/")[0], flush=True)
+              data=subprocess.check_output(["git","-C",str(root),"show","HEAD:./"+path])
+              if blob(data)!=expected:raise ValueError("BLOB_MISMATCH")
+              return data
+          def unpack(path,expected,names):
+              with zipfile.ZipFile(io.BytesIO(base64.b64decode(read(path,expected)))) as z:
+                  for name in names:(work/name).write_bytes(z.read(name))
+          unpack("core-contract/core-delta.zip.b64","a477530aa1b65317b949986287c01e905d47091f",["core.py"])
+          (work/"publication_pilot.py").write_bytes(gzip.decompress(base64.b64decode(read("integrated-publication/publication_pilot.py.gz.b64","feb1e5f92bbc736e140adaf2e305e8cb358aa60c"))))
+          (work/"queue_pilot.py").write_bytes(read("local-execution/queue_pilot.py","9ffb0668e57af8387a3b4d51d5c8e05c30e5013f"))
+          unpack("registry-integration/delta.zip.b64","87680bd8e70c450637a11728ac8abe40526fee9e",["integrated.py"])
+          unpack("native-patch/delta.zip.b64","591cbfe4d500e83721b83dd80fa99be2c908ae79",["native_patch.py","test_native_patch.py"])
+          unpack("patch-lifecycle/delta.zip.b64","08f42da2374d6cf66f70be9c602d760fa71487a3",["adapt_lifecycle.py","patch_backend.py","test_patch_lifecycle.py"])
+          hashes={"core.py":"eae340dd26b1ad430724fd0ab21870f28a842f2458c5c35e7864412590f0f2f3","publication_pilot.py":"f1a6f2ac7c2b62ca9e10f671607c1f36de7005cf051f964ddf2cfd0dbc3d9a83","queue_pilot.py":"6a9abcb3f0cfc6fb6cedb6825aa505abd1f04692449d83e347658078b480828a","native_patch.py":"8f97fc5f7d232f194a49b35a4d069c424ec0ec478f5e3c6bcf1fe67e0ad5bde2","integrated.py":"d76e5fbcf823b7db09b4f85b4cc1d17a06ddd2b8d56263d388d57cdb1ce6393b","adapt_lifecycle.py":"702f1663aadf01ec3ae03bc00274192c10205454b8001a4c6d572ca5ef937997","patch_backend.py":"5f2b02778bd43f59c96b1090adf5f64f4cab2da301d2a35106a342c00cb67136","test_patch_lifecycle.py":"b363bbddc0cd848c14cce7270154c5964fb49cc54d2f268520104232b801fe3c"}
+          unpack("headless-cli/delta.zip.b64","b4ff4d4feab99e44f0e4c53d8110371e63e9ea62",["nde_cli.py","test_cli.py"])
+          hashes["nde_cli.py"]="c12817313f8528cea3e4019775829b6f82dc09e01d90420dff984b9912b3557e"
+          hashes["test_cli.py"]="55be43f120377e18b09c2a4639c204b64a46fe30cb0f063f02f409727c1643da"
+          hashes["test_native_patch.py"]="7462e973ec2ec089a7e268a70fb22a72c8c911c01a659c550ed6a0116d9ebc28"
+          for name,expected in hashes.items():
+              print("WINDOWS_STAGE","HASH_"+name,flush=True)
+              if sha((work/name).read_bytes())!=expected:raise ValueError("SOURCE_MISMATCH")
+          sys.path.insert(0,str(work))
+          print('WINDOWS_STAGE GENERATE',flush=True)
+          import adapt_lifecycle
+          generated=adapt_lifecycle.adapt((work/"integrated.py").read_text()).encode()
+          if sha(generated)!="6f59d52ef4d595d30b453bc9bbbf9506a31f73e43b6d5ab3b2b8f8d226d941d2":raise ValueError("GENERATED_MISMATCH")
+          (work/"lifecycle.py").write_bytes(generated)
+          all_ids={"test_forged_approval","test_full_cycle","test_job_tamper","test_nonbare","test_oracle_tamper","test_patch_tamper","test_registry_reanchor","test_revoked","test_unapproved","test_wrong_scope"}
+          print("WINDOWS_STAGE RUN_test_cli.py",flush=True)
+          with (work/"test_cli.py.log").open("wb") as log:
+              result=subprocess.run([sys.executable,"test_cli.py"],cwd=work,stdout=log,stderr=subprocess.STDOUT,timeout=600)
+          passed=False
+          try:
+              d=json.loads((work/"evidence-cli.json").read_text())
+              cases=d["cases"];ids={x["name"] for x in cases};bad={x["name"] for x in cases if x["status"]=="FAIL"}
+              passed=(result.returncode==0 and d["tests"]==10 and d["errors"]==d["failures"]==d["skipped"]==0 and len(cases)==10 and ids==all_ids and all(x["status"]=="PASS" for x in cases))
+              for x in cases:
+                  if x["name"] in all_ids and x["status"] in ("PASS","FAIL"):
+                      print("WINDOWS_CASE test_cli.py",x["name"],x["status"],flush=True)
+              print("WINDOWS_SUITE test_cli.py EXIT",result.returncode,"TESTS",d["tests"],"FAILURES",d["failures"],"ERRORS",d["errors"],"VERIFIED",int(passed),flush=True)
+          except Exception:
+              print("WINDOWS_SUITE test_cli.py INCOMPLETE",flush=True)
+          sys.exit(int(not passed))
+          '@ | Set-Content -LiteralPath $driver -Encoding utf8NoBOM
+          $root = Join-Path $checkout 'docs/research/nde-regression-protection-20261225'
+          $log = Join-Path $results 'driver.log'
+          # Native process paths and exact Git bytes; no Bash/MSYS translation.
+          python -c 'import subprocess,sys; f=open(sys.argv[4],"wb"); p=subprocess.run([sys.executable,sys.argv[1],sys.argv[2],sys.argv[3]],stdout=f,stderr=subprocess.STDOUT); f.close(); sys.exit(p.returncode)' $driver $root $results $log
+          $rc = $LASTEXITCODE
+          Get-Content -LiteralPath $log | Where-Object { $_ -match '^WINDOWS_STAGE [A-Za-z0-9_.-]+$|^WINDOWS_CASE [A-Za-z0-9_.]+ test_[A-Za-z0-9_]+ (PASS|FAIL)$|^WINDOWS_SUITE [A-Za-z0-9_.]+ (EXIT [0-9]+ TESTS [0-9]+ FAILURES [0-9]+ ERRORS [0-9]+ VERIFIED [01]|INCOMPLETE)$|^ValueError: (BLOB_MISMATCH|SOURCE_MISMATCH|GENERATED_MISMATCH)$|^zipfile.BadZipFile: File is not a zip file$' }
+          Write-Output "WINDOWS_DRIVER_EXIT=$rc"
+          exit $rc
+      - name: Encrypt private Windows evidence
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $results = Join-Path $env:RUNNER_TEMP 'nde-windows-results'
+          New-Item -Force -ItemType Directory $results | Out-Null
+          $cert = Join-Path $env:RUNNER_TEMP 'nde-evidence-cert.pem'
+          @'
+          -----BEGIN CERTIFICATE-----
+          MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
+          BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
+          Fw0yNjEyMjExNTM5NTlaFw0yNzAxMjAxNTM5NTlaMCoxKDAmBgNVBAMMH05lemFi
+          dWRrYSBWNyByZXZpZXcgMjAyNjEyMjEgUjIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
+          jwAwggGKAoIBgQDjZyaiDTeKJNh0HaKyQEJkEJsfTQAQIqVcGMGGv+egStuKEDl6
+          if+YIpv8O/wyx+JAzLC7O/phryF7BtYDsn2N4HjHSIINxli3Z5QTsNgRz5UMuXiQ
+          mMofDkqpow4Vu/VxjlkAukzrQvEMhs/6kngG4gX9qHTzeT1YdCraskzlNH8tU9pW
+          BzviBNz0s/I8uSnH2uGVfeoA0G/ehWxGQkOYtQNknGDVtwo3AUMyrP9QVQJivSmX
+          FSlRo+KpezinuTsb82tNvyW9xPFFsp18+k83sVxG54FjkEwIDsohpjwUZKtSFaLA
+          0XHNem9GJ08PiQD3NBymfcS2CKFBJnBOTDN+oR12jW7HppZrwgXWABlIcl+D0otW
+          AuEc5x5uP79RTWGHgtyohy3Fppy74IoH5exlcvpDBXcgwYF7g4QwQlUgXenmnfHF
+          ZB9svEE2Qn9BydOi65+sDRXQrz4qOjhjk0W04j49WRnfP6kK65t0DCq+gr9lp96E
+          xmI6jefzgfqSz4cCAwEAAaNTMFEwHQYDVR0OBBYEFINoEIqtSXzD4PuuitItCIkH
+          A1NkMB8GA1UdIwQYMBaAFINoEIqtSXzD4PuuitItCIkHA1NkMA8GA1UdEwEB/wQF
+          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHXZLNhmBHMeiCtQHKrkC9qq4eKWC8G0
+          jEjy939eZlkbEwFkV623Z2eo18Af9jrLWJyI1j4uU0+SN5/86dRidMRS7O8HGcBE
+          uis7dhHSBlbyqnZScAeZgfjsFUlo0XFhwecgEQPy/+GuA1EMrbGRFP9X3IFXZ4u8
+          NrsApTp9JpKs4HNYCnfSwBc77Tu89pElymSRM7RhfIgxNAS+f/gMXghvd5wUMmWr
+          hvMDM8aZai/3HBzjAxKaw/qzKYTe+vAvG1I/Ww5VZoUQzIwc98MUNT6VO/lB2sx4
+          hFQezEQrp/QdJ/e4DCRGMIoP7pvCRat3Xc/lVcAqYZ5ZsetPMDyrGDmYPAIUn+eF
+          gG7JP6Z4JTFgqTvXa6bxeFRts+JPOKQiR6+bg73QQHPDt3onavy4O5evZ8CgD6+l
+          epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
+          yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
+          -----END CERTIFICATE-----
+          '@ | Set-Content -LiteralPath $cert -Encoding ascii
+          $archive = Join-Path $env:RUNNER_TEMP 'nde-windows-private'
+          python -c 'import shutil,sys; shutil.make_archive(sys.argv[1],"zip",root_dir=sys.argv[2])' $archive $results
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP_FAILED' }
+          $ssl = Get-Command openssl.exe -ErrorAction SilentlyContinue
+          if ($ssl) { $exe = $ssl.Source } else {
+            $git = Get-Command git.exe
+            $exe = Join-Path (Split-Path (Split-Path $git.Source)) 'usr/bin/openssl.exe'
+          }
+          if (-not (Test-Path -LiteralPath $exe)) { throw 'OPENSSL_UNAVAILABLE' }
+          $cms = Join-Path $env:RUNNER_TEMP 'nde-windows-private.cms'
+          & $exe cms -encrypt -binary -aes-256-gcm -in "$archive.zip" -outform DER -out $cms $cert
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $cms)) { throw 'ENCRYPT_FAILED' }
+          Remove-Item -LiteralPath "$archive.zip" -Force
+      - name: Upload encrypted evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nde-windows-cli-encrypted-evidence
+          path: ${{ runner.temp }}/nde-windows-private.cms
+          retention-days: 7
+          if-no-files-found: error
