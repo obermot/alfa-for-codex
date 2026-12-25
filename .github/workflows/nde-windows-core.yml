@@ -36,21 +36,29 @@ jobs:
             docs/research/nde-regression-protection-20261225/native-patch/delta.zip.b64
             docs/research/nde-regression-protection-20261225/patch-lifecycle/delta.zip.b64
       - name: Run unchanged native test suites
-        shell: bash
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
         run: |
-          set -euo pipefail
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
           python --version
           git --version
           python -c 'import sqlite3,platform; print(platform.system(),sqlite3.sqlite_version)'
-          test "$(git -C nde-research rev-parse HEAD)" = 1f4c5e8845ae63602d75c5ad147a223e77d12e2e
-          mkdir -p "$RUNNER_TEMP/nde-windows-results"
-          cat > "$RUNNER_TEMP/nde-windows-driver.py" <<'PY'
+          $checkout = Join-Path $env:GITHUB_WORKSPACE 'nde-research'
+          $head = git -C $checkout rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -ne '1f4c5e8845ae63602d75c5ad147a223e77d12e2e') { throw 'PIN_MISMATCH' }
+          $results = Join-Path $env:RUNNER_TEMP 'nde-windows-results'
+          New-Item -Force -ItemType Directory $results | Out-Null
+          $driver = Join-Path $env:RUNNER_TEMP 'nde-windows-driver.py'
+          @'
           import base64,gzip,hashlib,io,json,os,pathlib,subprocess,sys,zipfile
           root=pathlib.Path(sys.argv[1]);work=pathlib.Path(sys.argv[2]);work.mkdir(parents=True,exist_ok=True)
           def sha(data):return hashlib.sha256(data).hexdigest()
           def blob(data):return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
           def read(path,expected):
-              data=(root/path).read_bytes()
+              print("WINDOWS_STAGE", "READ_"+path.split("/")[0], flush=True)
+              data=subprocess.check_output(["git","-C",str(root),"show","HEAD:./"+path])
               if blob(data)!=expected:raise ValueError("BLOB_MISMATCH")
               return data
           def unpack(path,expected,names):
@@ -63,15 +71,19 @@ jobs:
           unpack("native-patch/delta.zip.b64","591cbfe4d500e83721b83dd80fa99be2c908ae79",["native_patch.py","test_native_patch.py"])
           unpack("patch-lifecycle/delta.zip.b64","08f42da2374d6cf66f70be9c602d760fa71487a3",["adapt_lifecycle.py","patch_backend.py","test_patch_lifecycle.py"])
           hashes={"core.py":"eae340dd26b1ad430724fd0ab21870f28a842f2458c5c35e7864412590f0f2f3","publication_pilot.py":"f1a6f2ac7c2b62ca9e10f671607c1f36de7005cf051f964ddf2cfd0dbc3d9a83","queue_pilot.py":"6a9abcb3f0cfc6fb6cedb6825aa505abd1f04692449d83e347658078b480828a","native_patch.py":"8f97fc5f7d232f194a49b35a4d069c424ec0ec478f5e3c6bcf1fe67e0ad5bde2","integrated.py":"d76e5fbcf823b7db09b4f85b4cc1d17a06ddd2b8d56263d388d57cdb1ce6393b","adapt_lifecycle.py":"702f1663aadf01ec3ae03bc00274192c10205454b8001a4c6d572ca5ef937997","patch_backend.py":"5f2b02778bd43f59c96b1090adf5f64f4cab2da301d2a35106a342c00cb67136","test_patch_lifecycle.py":"b363bbddc0cd848c14cce7270154c5964fb49cc54d2f268520104232b801fe3c"}
+          hashes["test_native_patch.py"]="7462e973ec2ec089a7e268a70fb22a72c8c911c01a659c550ed6a0116d9ebc28"
           for name,expected in hashes.items():
+              print("WINDOWS_STAGE","HASH_"+name,flush=True)
               if sha((work/name).read_bytes())!=expected:raise ValueError("SOURCE_MISMATCH")
           sys.path.insert(0,str(work))
+          print('WINDOWS_STAGE GENERATE',flush=True)
           import adapt_lifecycle
           generated=adapt_lifecycle.adapt((work/"integrated.py").read_text()).encode()
           if sha(generated)!="6f59d52ef4d595d30b453bc9bbbf9506a31f73e43b6d5ab3b2b8f8d226d941d2":raise ValueError("GENERATED_MISMATCH")
           (work/"lifecycle.py").write_bytes(generated)
           failed=False
           for name,evidence,count in [("test_native_patch.py","evidence-native.json",12),("test_patch_lifecycle.py","evidence-lifecycle.json",9)]:
+              print("WINDOWS_STAGE","RUN_"+name,flush=True)
               with (work/(name+".log")).open("wb") as log:
                   result=subprocess.run([sys.executable,name],cwd=work,stdout=log,stderr=subprocess.STDOUT,timeout=600)
               try:
@@ -82,21 +94,25 @@ jobs:
                   passed=False;print("WINDOWS_SUITE",name,"INCOMPLETE",flush=True)
               failed |= not passed
           sys.exit(int(failed))
-          PY
-          set +e
-          python "$RUNNER_TEMP/nde-windows-driver.py" "$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225" "$RUNNER_TEMP/nde-windows-results" > "$RUNNER_TEMP/nde-windows-results/driver.log" 2>&1
-          rc=$?
-          set -e
-          grep -E '^WINDOWS_SUITE [A-Za-z0-9_.]+ (EXIT [0-9]+ TESTS [0-9]+ FAILURES [0-9]+ ERRORS [0-9]+ VERIFIED [01]|INCOMPLETE)$' "$RUNNER_TEMP/nde-windows-results/driver.log" || true
-          echo "WINDOWS_DRIVER_EXIT=$rc"
-          exit "$rc"
+          '@ | Set-Content -LiteralPath $driver -Encoding utf8NoBOM
+          $root = Join-Path $checkout 'docs/research/nde-regression-protection-20261225'
+          $log = Join-Path $results 'driver.log'
+          # Native process paths and exact Git bytes; no Bash/MSYS translation.
+          python -c 'import subprocess,sys; f=open(sys.argv[4],"wb"); p=subprocess.run([sys.executable,sys.argv[1],sys.argv[2],sys.argv[3]],stdout=f,stderr=subprocess.STDOUT); f.close(); sys.exit(p.returncode)' $driver $root $results $log
+          $rc = $LASTEXITCODE
+          Get-Content -LiteralPath $log | Where-Object { $_ -match '^WINDOWS_STAGE [A-Za-z0-9_.-]+$|^WINDOWS_SUITE [A-Za-z0-9_.]+ (EXIT [0-9]+ TESTS [0-9]+ FAILURES [0-9]+ ERRORS [0-9]+ VERIFIED [01]|INCOMPLETE)$|^ValueError: (BLOB_MISMATCH|SOURCE_MISMATCH|GENERATED_MISMATCH)$|^zipfile.BadZipFile: File is not a zip file$' }
+          Write-Output "WINDOWS_DRIVER_EXIT=$rc"
+          exit $rc
       - name: Encrypt private Windows evidence
         if: always()
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/nde-windows-results"
-          cat >"$RUNNER_TEMP/nde-evidence-cert.pem" <<'CERT'
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $results = Join-Path $env:RUNNER_TEMP 'nde-windows-results'
+          New-Item -Force -ItemType Directory $results | Out-Null
+          $cert = Join-Path $env:RUNNER_TEMP 'nde-evidence-cert.pem'
+          @'
           -----BEGIN CERTIFICATE-----
           MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
           BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
@@ -122,10 +138,20 @@ jobs:
           epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
           yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
           -----END CERTIFICATE-----
-          CERT
-          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/nde-windows-private.tar.gz" nde-windows-results
-          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/nde-windows-private.tar.gz" -outform DER -out "$RUNNER_TEMP/nde-windows-private.cms" "$RUNNER_TEMP/nde-evidence-cert.pem"
-          rm -f "$RUNNER_TEMP/nde-windows-private.tar.gz"
+          '@ | Set-Content -LiteralPath $cert -Encoding ascii
+          $archive = Join-Path $env:RUNNER_TEMP 'nde-windows-private'
+          python -c 'import shutil,sys; shutil.make_archive(sys.argv[1],"zip",root_dir=sys.argv[2])' $archive $results
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP_FAILED' }
+          $ssl = Get-Command openssl.exe -ErrorAction SilentlyContinue
+          if ($ssl) { $exe = $ssl.Source } else {
+            $git = Get-Command git.exe
+            $exe = Join-Path (Split-Path (Split-Path $git.Source)) 'usr/bin/openssl.exe'
+          }
+          if (-not (Test-Path -LiteralPath $exe)) { throw 'OPENSSL_UNAVAILABLE' }
+          $cms = Join-Path $env:RUNNER_TEMP 'nde-windows-private.cms'
+          & $exe cms -encrypt -binary -aes-256-gcm -in "$archive.zip" -outform DER -out $cms $cert
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $cms)) { throw 'ENCRYPT_FAILED' }
+          Remove-Item -LiteralPath "$archive.zip" -Force
       - name: Upload encrypted evidence only
         if: always()
         uses: actions/upload-artifact@v4
