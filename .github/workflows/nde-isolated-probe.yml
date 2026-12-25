@@ -1,0 +1,79 @@
+name: NDE isolated environment probe
+on:
+  push:
+    branches:
+      - research/nde-verification-20261225
+    paths:
+      - .github/workflows/nde-isolated-probe.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nde-isolated-verification-20261225
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Verify installed Android and Java tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_HOME:-}"
+          test -d "$ANDROID_HOME"
+          if [ -n "${JAVA_HOME_17_X64:-}" ]; then
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+            export PATH="$JAVA_HOME/bin:$PATH"
+            echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+            echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          fi
+          java -version
+          javac -version
+          find "$ANDROID_HOME/platforms" -maxdepth 2 -name android.jar -printf '%h\n' | sort
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          "$ANDROID_HOME/platform-tools/adb" version
+      - name: Verify exact Gradle 8.13
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v gradle >/dev/null && gradle --version | grep -qx 'Gradle 8.13'; then
+            gradle --version
+          else
+            cd "$RUNNER_TEMP"
+            curl --fail --silent --show-error --location --retry 2 --max-time 150 -o gradle-8.13-bin.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
+            curl --fail --silent --show-error --location --retry 2 --max-time 30 -o gradle-8.13-bin.zip.sha256 https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256
+            printf '%s  gradle-8.13-bin.zip\n' "$(cat gradle-8.13-bin.zip.sha256)" | sha256sum --check
+            unzip -q gradle-8.13-bin.zip
+            echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
+            "$RUNNER_TEMP/gradle-8.13/bin/gradle" --version
+          fi
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/nde-probe-gradle-home" >> "$GITHUB_ENV"
+      - name: Compile synthetic Android API fixture offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p nde-probe/src/main/java/probe
+          cd nde-probe
+          printf "rootProject.name = 'nde-probe'\n" > settings.gradle
+          cat > build.gradle <<'EOF'
+          plugins { id 'java' }
+          dependencies {
+              compileOnly files(System.getenv('ANDROID_HOME') + '/platforms/android-36/android.jar')
+          }
+          EOF
+          cat > src/main/java/probe/Fixture.java <<'EOF'
+          package probe;
+          public final class Fixture {
+              public static int getColor() { return android.graphics.Color.GREEN; }
+              public static String getSdk() { return android.os.Build.VERSION.RELEASE; }
+          }
+          EOF
+          gradle --offline --no-daemon --console=plain --max-workers=2 compileJava
+          test -s build/classes/java/main/probe/Fixture.class
+          echo "NDE_PROBE_ANDROID_API_COMPILE_PASS"
+      - name: Scope boundary
+        if: always()
+        run: echo "No private checkout, secrets, APK, product changes, or other branch changes. Synthetic toolchain probe only."
