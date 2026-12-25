@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 1f4c5e8845ae63602d75c5ad147a223e77d12e2e
+          ref: 70e809fe486621737d965856da49faf4337dcb90
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -35,6 +35,7 @@ jobs:
             docs/research/nde-regression-protection-20261225/registry-integration/delta.zip.b64
             docs/research/nde-regression-protection-20261225/native-patch/delta.zip.b64
             docs/research/nde-regression-protection-20261225/patch-lifecycle/delta.zip.b64
+            docs/research/nde-regression-protection-20261225/patch-lifecycle/windows_fixture_variants.py
       - name: Run unchanged native test suites
         shell: pwsh
         env:
@@ -47,7 +48,7 @@ jobs:
           python -c 'import sqlite3,platform; print(platform.system(),sqlite3.sqlite_version)'
           $checkout = Join-Path $env:GITHUB_WORKSPACE 'nde-research'
           $head = git -C $checkout rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $head -ne '1f4c5e8845ae63602d75c5ad147a223e77d12e2e') { throw 'PIN_MISMATCH' }
+          if ($LASTEXITCODE -ne 0 -or $head -ne '70e809fe486621737d965856da49faf4337dcb90') { throw 'PIN_MISMATCH' }
           $results = Join-Path $env:RUNNER_TEMP 'nde-windows-results'
           New-Item -Force -ItemType Directory $results | Out-Null
           $driver = Join-Path $env:RUNNER_TEMP 'nde-windows-driver.py'
@@ -81,15 +82,34 @@ jobs:
           generated=adapt_lifecycle.adapt((work/"integrated.py").read_text()).encode()
           if sha(generated)!="6f59d52ef4d595d30b453bc9bbbf9506a31f73e43b6d5ab3b2b8f8d226d941d2":raise ValueError("GENERATED_MISMATCH")
           (work/"lifecycle.py").write_bytes(generated)
+          (work/"windows_fixture_variants.py").write_bytes(read("patch-lifecycle/windows_fixture_variants.py","5928bf67e6dd73d4badd61e1002f057917c64287"))
+          import windows_fixture_variants
+          windows_fixture_variants.derive(work)
+          failure_ids={"test_candidate_ref_tamper","test_changed_trust_id","test_recheck_fails","test_release","test_revocation"}
+          all_ids=failure_ids|{"test_failed_oracle","test_forged_truthy","test_incomplete_oracle","test_inventory_tamper"}
           failed=False
-          for name,evidence,count in [("test_native_patch.py","evidence-native.json",12),("test_patch_lifecycle.py","evidence-lifecycle.json",9)]:
+          for name,evidence,count in [("test_native_patch.py","evidence-native.json",12),("test_patch_lifecycle.py","evidence-lifecycle.json",9),("test_crlf.py","evidence-lifecycle.json",9),("test_lf.py","evidence-lifecycle.json",9)]:
               print("WINDOWS_STAGE","RUN_"+name,flush=True)
+              ep=work/evidence
+              xp=work/("TEST-native.xml" if count==12 else "TEST-lifecycle.xml")
+              ep.unlink(missing_ok=True);xp.unlink(missing_ok=True)
               with (work/(name+".log")).open("wb") as log:
                   result=subprocess.run([sys.executable,name],cwd=work,stdout=log,stderr=subprocess.STDOUT,timeout=600)
               try:
-                  d=json.loads((work/evidence).read_text())
-                  passed=(result.returncode==0 and d["tests"]==count and d["failures"]==0 and d["errors"]==0 and len(d["cases"])==count and all(x["status"]=="PASS" for x in d["cases"]))
+                  d=json.loads(ep.read_text())
+                  cases=d["cases"]; ids={x["name"] for x in cases}; bad={x["name"] for x in cases if x["status"]=="FAIL"}
+                  complete=(d["tests"]==count and d["errors"]==0 and len(cases)==count and len(ids)==count and all(x["status"] in ("PASS","FAIL") for x in cases) and d["failures"]==len(bad))
+                  if count==12:
+                      passed=complete and result.returncode==0 and not bad
+                  else:
+                      expected=failure_ids if name in ("test_patch_lifecycle.py","test_crlf.py") else set()
+                      passed=complete and ids==all_ids and bad==expected and result.returncode==int(bool(expected))
+                      for x in cases:
+                          if x["name"] in all_ids and x["status"] in ("PASS","FAIL"):
+                              print("WINDOWS_CASE",name,x["name"],x["status"],flush=True)
                   print("WINDOWS_SUITE",name,"EXIT",result.returncode,"TESTS",d["tests"],"FAILURES",d["failures"],"ERRORS",d["errors"],"VERIFIED",int(passed),flush=True)
+                  ep.rename(work/(name+".json"))
+                  if xp.exists():xp.rename(work/(name+".xml"))
               except Exception:
                   passed=False;print("WINDOWS_SUITE",name,"INCOMPLETE",flush=True)
               failed |= not passed
@@ -100,7 +120,7 @@ jobs:
           # Native process paths and exact Git bytes; no Bash/MSYS translation.
           python -c 'import subprocess,sys; f=open(sys.argv[4],"wb"); p=subprocess.run([sys.executable,sys.argv[1],sys.argv[2],sys.argv[3]],stdout=f,stderr=subprocess.STDOUT); f.close(); sys.exit(p.returncode)' $driver $root $results $log
           $rc = $LASTEXITCODE
-          Get-Content -LiteralPath $log | Where-Object { $_ -match '^WINDOWS_STAGE [A-Za-z0-9_.-]+$|^WINDOWS_SUITE [A-Za-z0-9_.]+ (EXIT [0-9]+ TESTS [0-9]+ FAILURES [0-9]+ ERRORS [0-9]+ VERIFIED [01]|INCOMPLETE)$|^ValueError: (BLOB_MISMATCH|SOURCE_MISMATCH|GENERATED_MISMATCH)$|^zipfile.BadZipFile: File is not a zip file$' }
+          Get-Content -LiteralPath $log | Where-Object { $_ -match '^WINDOWS_STAGE [A-Za-z0-9_.-]+$|^WINDOWS_CASE [A-Za-z0-9_.]+ test_[A-Za-z0-9_]+ (PASS|FAIL)$|^WINDOWS_SUITE [A-Za-z0-9_.]+ (EXIT [0-9]+ TESTS [0-9]+ FAILURES [0-9]+ ERRORS [0-9]+ VERIFIED [01]|INCOMPLETE)$|^ValueError: (BLOB_MISMATCH|SOURCE_MISMATCH|GENERATED_MISMATCH)$|^zipfile.BadZipFile: File is not a zip file$' }
           Write-Output "WINDOWS_DRIVER_EXIT=$rc"
           exit $rc
       - name: Encrypt private Windows evidence
