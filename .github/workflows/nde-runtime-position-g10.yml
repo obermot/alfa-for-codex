@@ -274,65 +274,7 @@ jobs:
           rc=$?
           set -e
           grep -E '^(G04_PHASE runtime TESTS [0-9]+ FAILURES [0-9]+|G07_MASTER_SIZES_UNIQUE [0-9]+ OF [0-9]+|G07_PHASE runtime MATCHED [0-9]+ OF [0-9]+|G10_RUNTIME_POSITION [0-9]+ OF [0-9]+|G10_REFERENCE_POSITIONS_MATCH|G10_REFERENCE_POSITION_DISCREPANCY)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
-          grep -E '^G10_BLOCKED (TYPE_ERROR|RUNTIME_PIN|TEST_PIN|OBSERVER_EXISTS|INCOMPLETE_OBSERVATIONS|REFERENCE_VIEWPORT|REFERENCE_INVENTORY|MASTER_CHANGED|NONFINITE_POSITION|BASE_DIRTY|NONUNIFORM_BORDER|RESOURCE_SHAPE_MISMATCH|INK_LAYOUT_MAPPING|MASTER_SIZE_COMPARISON|CLIPPED_NODE|INCOMPLETE_TESTS|WRONG_TEST_OUTCOME|PRIVATE_DIAGNOSTIC)
-          exit "$rc"
-      - name: Verify no APK and original checkout restored
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -d nde-product/.git
-          test "$(git -C nde-product rev-parse HEAD)" = "$SOURCE_SHA"
-          test -z "$(git -C nde-product status --porcelain=v1 -uno)"
-          test -z "$(find nde-product -path '*/build/outputs/apk/*' -type f -name '*.apk' -print -quit)"
-          echo "Frozen original tracked checkout; no APK output."
-      - name: Encrypt private evidence
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/nde-real-reports" "$RUNNER_TEMP/v7-reports"
-          cat >"$RUNNER_TEMP/nde-evidence-cert.pem" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
-          BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
-          Fw0yNjEyMjExNTM5NTlaFw0yNzAxMjAxNTM5NTlaMCoxKDAmBgNVBAMMH05lemFi
-          dWRrYSBWNyByZXZpZXcgMjAyNjEyMjEgUjIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
-          jwAwggGKAoIBgQDjZyaiDTeKJNh0HaKyQEJkEJsfTQAQIqVcGMGGv+egStuKEDl6
-          if+YIpv8O/wyx+JAzLC7O/phryF7BtYDsn2N4HjHSIINxli3Z5QTsNgRz5UMuXiQ
-          mMofDkqpow4Vu/VxjlkAukzrQvEMhs/6kngG4gX9qHTzeT1YdCraskzlNH8tU9pW
-          BzviBNz0s/I8uSnH2uGVfeoA0G/ehWxGQkOYtQNknGDVtwo3AUMyrP9QVQJivSmX
-          FSlRo+KpezinuTsb82tNvyW9xPFFsp18+k83sVxG54FjkEwIDsohpjwUZKtSFaLA
-          0XHNem9GJ08PiQD3NBymfcS2CKFBJnBOTDN+oR12jW7HppZrwgXWABlIcl+D0otW
-          AuEc5x5uP79RTWGHgtyohy3Fppy74IoH5exlcvpDBXcgwYF7g4QwQlUgXenmnfHF
-          ZB9svEE2Qn9BydOi65+sDRXQrz4qOjhjk0W04j49WRnfP6kK65t0DCq+gr9lp96E
-          xmI6jefzgfqSz4cCAwEAAaNTMFEwHQYDVR0OBBYEFINoEIqtSXzD4PuuitItCIkH
-          A1NkMB8GA1UdIwQYMBaAFINoEIqtSXzD4PuuitItCIkHA1NkMA8GA1UdEwEB/wQF
-          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHXZLNhmBHMeiCtQHKrkC9qq4eKWC8G0
-          jEjy939eZlkbEwFkV623Z2eo18Af9jrLWJyI1j4uU0+SN5/86dRidMRS7O8HGcBE
-          uis7dhHSBlbyqnZScAeZgfjsFUlo0XFhwecgEQPy/+GuA1EMrbGRFP9X3IFXZ4u8
-          NrsApTp9JpKs4HNYCnfSwBc77Tu89pElymSRM7RhfIgxNAS+f/gMXghvd5wUMmWr
-          hvMDM8aZai/3HBzjAxKaw/qzKYTe+vAvG1I/Ww5VZoUQzIwc98MUNT6VO/lB2sx4
-          hFQezEQrp/QdJ/e4DCRGMIoP7pvCRat3Xc/lVcAqYZ5ZsetPMDyrGDmYPAIUn+eF
-          gG7JP6Z4JTFgqTvXa6bxeFRts+JPOKQiR6+bg73QQHPDt3onavy4O5evZ8CgD6+l
-          epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
-          yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
-          -----END CERTIFICATE-----
-          CERT
-          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/nde-private.tar.gz" nde-real-reports v7-reports
-          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/nde-private.tar.gz" -outform DER -out "$RUNNER_TEMP/nde-private.cms" "$RUNNER_TEMP/nde-evidence-cert.pem"
-          test -s "$RUNNER_TEMP/nde-private.cms"
-          rm -f "$RUNNER_TEMP/nde-private.tar.gz"
-      - name: Upload encrypted evidence only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nde-g10-runtime-position-encrypted-evidence
-          path: ${{ runner.temp }}/nde-private.cms
-          retention-days: 7
-          if-no-files-found: error
- "$RUNNER_TEMP/nde-real-reports/driver.log" || true
+          grep -E '^G10_BLOCKED (TYPE_ERROR|RUNTIME_PIN|TEST_PIN|OBSERVER_EXISTS|INCOMPLETE_OBSERVATIONS|REFERENCE_VIEWPORT|REFERENCE_INVENTORY|MASTER_CHANGED|NONFINITE_POSITION|BASE_DIRTY|NONUNIFORM_BORDER|RESOURCE_SHAPE_MISMATCH|INK_LAYOUT_MAPPING|MASTER_SIZE_COMPARISON|CLIPPED_NODE|INCOMPLETE_TESTS|WRONG_TEST_OUTCOME|PRIVATE_DIAGNOSTIC)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
           exit "$rc"
       - name: Verify no APK and original checkout restored
         if: always()
