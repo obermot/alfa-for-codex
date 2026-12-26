@@ -142,7 +142,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: 37c230c13264e80d944fd98e2c49e960022e9c80
+          ref: b3587f8a7609abde94cdaad28b1cf337f8f6821e
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-research
@@ -157,7 +157,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/nde-real-reports"
           research="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
           (
-            test "$(git -C nde-research rev-parse HEAD)" = "37c230c13264e80d944fd98e2c49e960022e9c80"
+            test "$(git -C nde-research rev-parse HEAD)" = "b3587f8a7609abde94cdaad28b1cf337f8f6821e"
             test "$(sha256sum "$research/project-bridge/assemble_agent_kit.py" | cut -d' ' -f1)" = 5881c4bb8b9fccbd4a2ae96c011937569ee9b2b291aa1da04805499a301b2731
             python3 "$research/project-bridge/assemble_agent_kit.py" "$research" "$RUNNER_TEMP/nde-kit"
             python3 - "$research" <<'PY'
@@ -169,9 +169,11 @@ jobs:
           raw=pin(base64.b64decode((root/"alpha-dispatch/delta.zip.b64").read_bytes()),"bcec146dd6167b46b7ece3c3e8d7fcbf0c77145da06fc3ff2355a275eabfef17")
           with zipfile.ZipFile(io.BytesIO(raw)) as z:
               (kit/"dispatch_android.py").write_bytes(pin(z.read("dispatch_android.py"),"a96c500b3cb3154cc521f01981f6c34af895c8a31cdff878453587d9d543b3c7"))
+              (kit/"test_dispatch_android.py").write_bytes(pin(z.read("test_dispatch_android.py"),"d0096390a32ed2246a7f4c00648b249f915ddadcb4531ac1440c01f3ff2a653f"))
           for archive,sha,name,source_sha in [
               ("affine-constraints-g08/source.tar.xz.b64","2167a999f35e5f52c6b906d2e348bbe70c54a613f09ea8a5333777808012b215","affine_constraints.py","03acd24322fb865ebde777850a8eb78cbe181ebd8bfc2150085d52978ad43db5"),
-              ("synthesis-dispatch-g09/bridge.tar.xz.b64","8b13510b75747cbdf10cc811f8c5caf2cf100bb4b126da5efc693180179e757e","synthesis_bridge.py","e37431e760ef7991a96bafb0cc3569c5c4310fd486dd075f32e9d64638f1ab3f")]:
+              ("synthesis-dispatch-g09/bridge.tar.xz.b64","8b13510b75747cbdf10cc811f8c5caf2cf100bb4b126da5efc693180179e757e","synthesis_bridge.py","e37431e760ef7991a96bafb0cc3569c5c4310fd486dd075f32e9d64638f1ab3f"),
+              ("synthesis-dispatch-g09/bridge.tar.xz.b64","8b13510b75747cbdf10cc811f8c5caf2cf100bb4b126da5efc693180179e757e","test_synthesis_bridge.py","37c04ffa15aec92078921a3dc8324bbbc057c275bee405829dc970463d6724f7")]:
               raw=pin(base64.b64decode((root/archive).read_bytes()),sha)
               with tarfile.open(fileobj=io.BytesIO(raw),mode="r:xz") as z:
                   members=[m for m in z.getmembers() if pathlib.PurePosixPath(m.name).name==name and m.isfile()]
@@ -274,12 +276,16 @@ jobs:
           set -euo pipefail
           umask 077
           root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
-          probe="$root/synthesis-dispatch-g09/runner.py"
-          test "$(git hash-object "$probe")" = "579526898b4ff781c664fd8dd3bcb44e4c6b2785"
+          probe="$root/synthesis-dispatch-g09/runner-v2.py"
+          test "$(git hash-object "$probe")" = "e3050983ded4d274ac849f109a3caae36a6cf04f"
+          test "$(git hash-object "$root/synthesis-dispatch-g09/observation_boundary.py")" = "4ef768f439d0faf011e18397ed76c475d5d74341"
+          test "$(git hash-object "$root/synthesis-dispatch-g09/test_observation_boundary.py")" = "825b945e8346b01356739cae6bfde272ecc5b7b3"
           test "$(git hash-object "$root/master-compose-g07/probe.py")" = "c7078da719a0044fe668ac8807ed636661e72d33"
           test "$(git hash-object "$root/compose-geometry/probe.py")" = "2c8b05a5880156d0cde986984044c5813e9e92f2"
           test "$(git hash-object "$root/compose-geometry/NdeG04ObservationTest.kt")" = "732bf7cb177c5890c10d8a2a5b85eb235518b215"
           test "$(git hash-object "$root/master-geometry-g06/probe.py")" = "00e9dc4ed4226c4e12930cb77cc8f3c2e34b69fe"
+          PYTHONPATH="$RUNNER_TEMP/nde-kit" "$RUNNER_TEMP/g07-env/bin/python" "$root/synthesis-dispatch-g09/test_observation_boundary.py" >"$RUNNER_TEMP/nde-real-reports/boundary-tests.log" 2>&1 || { echo "G09_BOUNDARY_TESTS_BLOCKED"; exit 1; }
+          grep -x "G09_BOUNDARY_TESTS 8 OF 8" "$RUNNER_TEMP/nde-real-reports/boundary-tests.log"
           set +e
           "$RUNNER_TEMP/g07-env/bin/python" "$probe" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
           rc=$?
