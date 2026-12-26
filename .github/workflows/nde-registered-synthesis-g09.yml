@@ -142,7 +142,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: df7ad7cafd67eadebe72f63f572d53fcf657a669
+          ref: 91da401b6b49821d6d253c9c4f8323f99177203c
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-research
@@ -151,8 +151,10 @@ jobs:
             docs/research/nde-regression-protection-20261225/master-compose-g07/probe.py
             docs/research/nde-regression-protection-20261225/registered-synthesis-g09/registry.json
             docs/research/nde-regression-protection-20261225/registered-synthesis-g09/synthesis.py
-            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/observation.py
-            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/probe.py
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/observation_diagnostic.py
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/roi_diagnostics.py
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/test_roi_diagnostics.py
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/probe-diagnostic-v2.py
             docs/research/nde-regression-protection-20261225/registered-synthesis-g09/test_synthesis.py
             docs/research/nde-regression-protection-20261225/core-contract/core-delta.zip.b64
             docs/research/nde-regression-protection-20261225/registry-integration/delta.zip.b64
@@ -290,11 +292,13 @@ jobs:
           set -euo pipefail
           umask 077
           root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
-          probe="$root/registered-synthesis-g09/probe.py"
-          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "df7ad7cafd67eadebe72f63f572d53fcf657a669"
-          test "$(git hash-object "$probe")" = "e0ae3ee5532f58997deea652dbbde1d9c47e3b61"
+          probe="$root/registered-synthesis-g09/probe-diagnostic-v2.py"
+          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "91da401b6b49821d6d253c9c4f8323f99177203c"
+          test "$(git hash-object "$probe")" = "ba51448d0f0308fc2c2a3a7857b7429c0fc36653"
           test "$(git hash-object "$root/registered-synthesis-g09/synthesis.py")" = "9eca2ac61d09ba23d16a8ad8be124b73f730368e"
-          test "$(git hash-object "$root/registered-synthesis-g09/observation.py")" = "3eafdb072a5288535fe97e3686ebcd197f1161af"
+          test "$(git hash-object "$root/registered-synthesis-g09/observation_diagnostic.py")" = "3ace12ea76e56905010a201ea48efe6ed57e0978"
+          test "$(git hash-object "$root/registered-synthesis-g09/roi_diagnostics.py")" = "450c9f85f053e6b6829c426d4e0eea337b6f0b43"
+          test "$(git hash-object "$root/registered-synthesis-g09/test_roi_diagnostics.py")" = "fdb90f6b376ca5e2a419d504f817a3ee6112f9ce"
           test "$(git hash-object "$root/registered-synthesis-g09/registry.json")" = "7b36a2227bc403ff5e33dac38a4255363affc354"
           test "$(git hash-object "$root/registered-synthesis-g09/test_synthesis.py")" = "179422917ba39938aca97b86d1dfca95118c649f"
           test "$(git hash-object "$root/master-compose-g07/probe.py")" = "c7078da719a0044fe668ac8807ed636661e72d33"
@@ -304,6 +308,8 @@ jobs:
           export G09_REGISTRY_SHA="$(sha256sum "$root/registered-synthesis-g09/registry.json" | cut -d' ' -f1)"
           python3 "$root/registered-synthesis-g09/test_synthesis.py" >"$RUNNER_TEMP/nde-real-reports/synthesis-tests.log" 2>&1 || { echo "G09_SYNTHESIS_TESTS_BLOCKED"; exit 1; }
           grep -x 'G09_SYNTHESIS_TESTS 9 OF 9' "$RUNNER_TEMP/nde-real-reports/synthesis-tests.log"
+          "$RUNNER_TEMP/g07-env/bin/python" "$root/registered-synthesis-g09/test_roi_diagnostics.py" >"$RUNNER_TEMP/nde-real-reports/roi-diagnostic-tests.log" 2>&1 || { echo "G09_ROI_DIAGNOSTIC_TESTS_BLOCKED"; exit 1; }
+          echo "G09_ROI_DIAGNOSTIC_TESTS_PASS"
           set +e
           "$RUNNER_TEMP/g07-env/bin/python" "$probe" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
           rc=$?
