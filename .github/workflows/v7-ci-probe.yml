@@ -290,7 +290,7 @@ jobs:
           reports=Path(sys.argv[1])
           delta=json.loads(Path("docs/feedback-0.1.34/FULL_EXPECTED_DELTA.json").read_text())
           added=set(map(tuple,delta["added_app_identities"]))
-          assert len(added)==13 and not delta["removed_identities"]
+          assert len(added)==17 and not delta["removed_identities"]
           modules=("app","diagnostics","reminderdata")
           expected=load_expected_inventory(Path(delta["baseline_manifest"]),modules)
           total=0
