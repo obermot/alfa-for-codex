@@ -1,0 +1,219 @@
+name: Device compatibility bounded host gate - no APK
+'on':
+  push:
+    branches:
+    - codex/device-compatibility-check
+    paths:
+    - .github/workflows/device-compatibility.yml
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: device-compatibility-isolated
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      SOURCE_SHA: 95d0401deefd81dd8ff5189dc4481ee01953349f
+    steps:
+    - name: Restore pinned public dependency seed
+      id: publicseed
+      continue-on-error: true
+      uses: actions/download-artifact@v4
+      with:
+        artifact-ids: '17591536841'
+        run-id: '51162031439'
+        github-token: ${{ github.token }}
+        path: ${{ runner.temp }}/v7-public-seed
+        merge-multiple: true
+    - name: Independently verify public seed before private checkout
+      shell: bash
+      env:
+        SEED_DOWNLOAD: ${{ steps.publicseed.outcome }}
+      run: "set -euo pipefail\numask 077\nmkdir -p \"$RUNNER_TEMP/v7-reports\"\nif [ \"$SEED_DOWNLOAD\" != success ]; then\n\
+        \  printf '%s\\n' 'CACHE_NOT_USED: pinned artifact unavailable; ordinary Gradle resolution.' >\"$RUNNER_TEMP/v7-reports/public-cache-verification.txt\"\
+        \n  exit 0\nfi\npython3 - <<'PY'\nimport concurrent.futures, hashlib, os, re, tarfile, urllib.request\nfrom pathlib\
+        \ import Path, PurePosixPath\ntemp=Path(os.environ[\"RUNNER_TEMP\"])\nseed=temp/\"v7-public-seed\"\nreport=temp/\"\
+        v7-reports/public-cache-verification.txt\"\ndef digest(data): return hashlib.sha256(data).hexdigest()\npackage={\n\
+        \    \"modules-2.tar.gz\":\"11fbeab9dfb5db928d51e6acc2a624ef9e44027d08691affec479e203524c74a\",\n    \"seed-manifest.sha256\"\
+        :\"8cb8d726b916a284b9bee8ba8c5af34684334b45e94f6fe13900d79088eca6de\",\n    \"verification-metadata.xml\":\"d21bf7f4cae20ef248a20c78b991b9e425c4eb57f8e7ae718afc925b757cb4a5\"\
+        }\ndef require(condition, message):\n    if not condition: raise RuntimeError(message)\nfor name, sha in package.items():\n\
+        \    require(digest((seed/name).read_bytes())==sha,\"Pinned seed package integrity mismatch: \"+name)\nmanifest={}\n\
+        for line in (seed/\"seed-manifest.sha256\").read_text().splitlines():\n    sha, path=line.split(\"  \",1)\n    require(re.fullmatch(r\"\
+        [a-f0-9]{64}\",sha) and path not in manifest,\"Invalid manifest\")\n    manifest[path]=sha\nfiles={}\nmaven={}\nwith\
+        \ tarfile.open(seed/\"modules-2.tar.gz\",\"r:gz\") as tar:\n    seen=set()\n    for member in tar.getmembers():\n\
+        \        path=PurePosixPath(member.name)\n        require(path.parts and path.parts[0]==\"modules-2\" and not path.is_absolute()\
+        \ and \"..\" not in path.parts and (member.isfile() or member.isdir()),\"Unsafe cache member\")\n        require(str(path)\
+        \ not in seen,\"Duplicate cache member\")\n        seen.add(str(path))\n        if not member.isfile(): continue\n\
+        \        data=tar.extractfile(member).read()\n        require(str(path) in manifest and digest(data)==manifest[str(path)],\"\
+        Seed member hash mismatch\")\n        files[str(path)]=data\n        if len(path.parts)>1 and path.parts[1]==\"files-2.1\"\
+        :\n            require(len(path.parts)==7,\"Unexpected Maven cache path\")\n            _,_,group,artifact,version,sha1,name=path.parts\n\
+        \            require(all(re.fullmatch(r\"[a-zA-Z0-9._-]+\",part) for part in (group,artifact,version,name)),\"Invalid\
+        \ Maven coordinate\")\n            require(re.fullmatch(r\"[0-9a-f]{1,40}\",sha1) and hashlib.sha1(data).hexdigest()==sha1.zfill(40),\"\
+        Maven cache address mismatch\")\n            rel=\"/\".join([group.replace(\".\",\"/\"),artifact,version,name])\n\
+        \            require(rel not in maven,\"Duplicate Maven coordinate\")\n            maven[rel]=digest(data)\n    require(set(files)==set(manifest)\
+        \ and len(maven)==14,\"Incomplete or unexpected seed scope\")\n    require(maven.get(\"com/google/devtools/ksp/symbol-processing-gradle-plugin/2.2.20-2.0.3/symbol-processing-gradle-plugin-2.2.20-2.0.3.pom\"\
+        )==\"01ee51f4999287f01faf38c80d81f9968462f77f8770c7faaec916784386cbf3\",\"POM does not match prior private evidence\"\
+        )\n    roots=(\"https://maven-central.storage-download.googleapis.com/maven2/\",\"https://repo.maven.apache.org/maven2/\"\
+        )\n    def verify(item):\n        rel, expected=item\n        # A missing checksum sidecar does not mean an artifact\
+        \ is missing.\n        # Independently fetch its original bytes from the same official\n        # Maven roots and\
+        \ hash them. Never admit unverifiable bytes.\n        for root in roots:\n            try:\n                with urllib.request.urlopen(root+rel+\"\
+        .sha256\", timeout=12) as response:\n                    value=response.read(512).decode(\"ascii\").strip().split()\n\
+        \                if not value or not re.fullmatch(r\"[a-fA-F0-9]{64}\",value[0]): continue\n                if value[0].lower()!=expected:\n\
+        \                    return (\"MISMATCH\",rel,root+\" (sidecar)\")\n                return (\"MATCH\",rel,root+\"\
+        \ (sidecar)\")\n            except (OSError, ValueError, UnicodeError): continue\n        for root in roots:\n   \
+        \         try:\n                with urllib.request.urlopen(root+rel, timeout=20) as response:\n                 \
+        \   # Seed contains only the fixed 14 small Maven artifacts.\n                    # Bound the independent fetch; no\
+        \ unbounded download.\n                    data=response.read(16*1024*1024+1)\n                if len(data)>16*1024*1024:\
+        \ continue\n                if digest(data)!=expected:\n                    return (\"MISMATCH\",rel,root+\" (artifact\
+        \ bytes)\")\n                return (\"MATCH\",rel,root+\" (artifact bytes)\")\n            except (OSError, ValueError,\
+        \ UnicodeError): continue\n        return (\"UNAVAILABLE\",rel,\"no independently obtained SHA256 or artifact bytes\"\
+        )\n    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:\n        results=list(pool.map(verify,sorted(maven.items())))\n\
+        \    report.write_text(\"\\n\".join(\" \".join(x) for x in results)+\"\\n\")\n    require(not any(x[0]==\"MISMATCH\"\
+        \ for x in results),\"Independent checksum mismatch: seed rejected\")\n    if not all(x[0]==\"MATCH\" for x in results):\n\
+        \        with report.open(\"a\") as out: out.write(\"CACHE_NOT_USED: independent provenance incomplete; ordinary Gradle\
+        \ resolution.\\n\")\n        print(\"Public seed not admitted; ordinary pinned Gradle resolution.\")\n    else:\n\
+        \        root=temp/\"v7-public-ro\"\n        root.mkdir()\n        tar.extractall(root,filter=\"data\")\n        for\
+        \ f in root.rglob(\"*\"):\n            if f.is_file(): f.chmod(0o444)\n        for d in sorted((p for p in root.rglob(\"\
+        *\") if p.is_dir()),key=lambda p:len(p.parts),reverse=True): d.chmod(0o555)\n        root.chmod(0o555)\n        with\
+        \ open(os.environ[\"GITHUB_ENV\"],\"a\") as env: env.write(\"GRADLE_RO_DEP_CACHE=\"+str(root)+\"\\n\")\n        with\
+        \ report.open(\"a\") as out: out.write(\"CACHE_ADMITTED: 14/14 independent SHA256 matches; read-only seed. Full Android\
+        \ resolution still unproven.\\n\")\n        print(\"Pinned public seed admitted read-only.\")\nPY\n"
+    - name: Check out exact private revision
+      uses: actions/checkout@v4
+      with:
+        repository: obermot/nezabudka-for-codex
+        ref: 95d0401deefd81dd8ff5189dc4481ee01953349f
+        token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+        persist-credentials: false
+        fetch-depth: 1
+    - name: Prepare isolated toolchain
+      shell: bash
+      run: "set -euo pipefail\numask 077\nmkdir -p \"$RUNNER_TEMP/v7-reports\"\n(\n  test \"$(git rev-parse HEAD)\" = \"$SOURCE_SHA\"\
+        \n  test -n \"${JAVA_HOME_17_X64:-}\"\n  test -x \"$JAVA_HOME_17_X64/bin/java\"\n  export JAVA_HOME=\"$JAVA_HOME_17_X64\"\
+        \n  export PATH=\"$JAVA_HOME/bin:$PATH\"\n  java -version\n  test -d \"$ANDROID_HOME\"\n  if [ ! -f \"$ANDROID_HOME/platforms/android-36/android.jar\"\
+        \ ] || [ ! -d \"$ANDROID_HOME/build-tools/36.0.0\" ]; then\n    \"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager\"\
+        \ \"platforms;android-36\" \"build-tools;36.0.0\"\n  fi\n  cd \"$RUNNER_TEMP\"\n  curl --fail --silent --show-error\
+        \ --location --retry 2 -o gradle-8.13-bin.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip\n  curl\
+        \ --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip.sha256 https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256\n\
+        \  printf '%s  gradle-8.13-bin.zip\\n' \"$(cat gradle-8.13-bin.zip.sha256)\" | sha256sum --check\n  unzip -q gradle-8.13-bin.zip\n\
+        \  \"$RUNNER_TEMP/gradle-8.13/bin/gradle\" --version\n) >\"$RUNNER_TEMP/v7-reports/toolchain.log\" 2>&1 || { echo\
+        \ \"Toolchain preparation failed; see encrypted report.\"; exit 1; }\necho \"GRADLE_USER_HOME=$RUNNER_TEMP/v7-gradle-home\"\
+        \ >> \"$GITHUB_ENV\"\necho \"JAVA_HOME=$JAVA_HOME_17_X64\" >> \"$GITHUB_ENV\"\necho \"$JAVA_HOME_17_X64/bin\" >> \"\
+        $GITHUB_PATH\"\necho \"$RUNNER_TEMP/gradle-8.13/bin\" >> \"$GITHUB_PATH\"\necho \"Toolchain preparation completed.\"\
+        \n"
+    - name: Configure the unchanged pinned KSP implementation
+      id: ksp
+      shell: bash
+      run: "set -euo pipefail\numask 077\n# Resolve the exact implementation once via Gradle, using original repositories.\n\
+        # No redundant mandatory online POM probe; cache is admitted independently above.\ncat >\"$RUNNER_TEMP/v7-ksp.init.gradle\"\
+        \ <<'GRADLE'\ngradle.beforeSettings { settings ->\n    settings.pluginManagement.resolutionStrategy.eachPlugin {\n\
+        \        if (requested.id.id == 'com.google.devtools.ksp' && requested.version == '2.2.20-2.0.3') {\n            useModule('com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.20-2.0.3')\n\
+        \        }\n    }\n}\n// Only the two pinned Robolectric SDKs and the demonstrated 429 native test artifact use the\
+        \ official Maven Central mirror.\n// All other dependency resolution remains unchanged.\ngradle.settingsEvaluated\
+        \ { settings ->\n    settings.dependencyResolutionManagement.repositories {\n        exclusiveContent {\n        \
+        \    forRepository {\n                maven {\n                    name = 'PinnedRobolectricCentralMirror'\n     \
+        \               url = uri('https://maven-central.storage-download.googleapis.com/maven2/')\n                }\n  \
+        \          }\n            filter {\n                includeVersion('org.robolectric', 'android-all-instrumented',\
+        \ '9-robolectric-4913185-2-i7')\n                includeVersion('org.robolectric', 'android-all-instrumented', '15-robolectric-12650502-i7')\n\
+        \                includeVersion('org.robolectric', 'nativeruntime-dist-compat', '1.0.16')\n            }\n       \
+        \ }\n    }\n}\n// Use the same Gradle-resolved SDK files for app and reminderdata. No separate\n// Maven downloads\
+        \ from the Robolectric test workers, no runtime dependency changes.\ngradle.projectsEvaluated {\n    def app = gradle.rootProject.project(':app')\n\
+        \    def data = gradle.rootProject.project(':reminderdata')\n    data.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach\
+        \ {\n        dependsOn(app.tasks.named('prepareRobolectricSdks'))\n        systemProperty('robolectric.offline', 'true')\n\
+        \        systemProperty('robolectric.dependency.dir', app.layout.buildDirectory.dir('robolectric-sdk').get().asFile.absolutePath)\n\
+        \    }\n}\nGRADLE\necho \"Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested\
+        \ by Gradle.\"\n"
+    - name: Run bounded host matrix and evidence controls
+      shell: bash
+      run: "set -euo pipefail\numask 077\nmkdir -p \"$RUNNER_TEMP/v7-reports\"\n(\n  test \"$(git rev-parse HEAD)\" = \"$SOURCE_SHA\"\
+        \n  python3 -m unittest discover -s ci -p test_device_compatibility_check.py -v\n  python3 ci/system_impact_audit.py\n\
+        \  python3 ci/ui_regex_icu_check.py\n) >\"$RUNNER_TEMP/v7-reports/controls.log\" 2>&1 || { echo \"Compatibility preflight\
+        \ failed; see encrypted report.\"; exit 1; }\npython3 ci/device_compatibility_check.py run --out \"$RUNNER_TEMP/v7-reports/device-host\"\
+        \ --init-script \"$RUNNER_TEMP/v7-ksp.init.gradle\"\ngit diff --exit-code -- app diagnostics reminderdata ci >\"$RUNNER_TEMP/v7-reports/frozen-source.log\"\
+        \ 2>&1 || { echo \"Frozen source changed.\"; exit 1; }"
+    - name: Encrypt private evidence
+      if: always()
+      shell: bash
+      run: 'set -euo pipefail
+
+        umask 077
+
+        mkdir -p "$RUNNER_TEMP/v7-reports"
+
+        cat >"$RUNNER_TEMP/device-cert.pem" <<''CERT''
+
+        -----BEGIN CERTIFICATE-----
+
+        MIIEQzCCAqugAwIBAgIULnvQoTEGiHC5fVdMi1dUMHGVaQ4wDQYJKoZIhvcNAQEL
+
+        BQAwMTEvMC0GA1UEAwwmRGV2aWNlIGNvbXBhdGliaWxpdHkgZXZpZGVuY2UgMjAy
+
+        NjEyMjYwHhcNMjYxMjI2MTYwMjI0WhcNMjcwMTI1MTYwMjI0WjAxMS8wLQYDVQQD
+
+        DCZEZXZpY2UgY29tcGF0aWJpbGl0eSBldmlkZW5jZSAyMDI2MTIyNjCCAaIwDQYJ
+
+        KoZIhvcNAQEBBQADggGPADCCAYoCggGBAIrW2JIUsJTaW4SkWd6QIVzHkXj1cFLH
+
+        Lttl7EzlQKsp460ke8bleJHY+s778OrqcMcfNry9DcczQWW9uYsJQEDTiSWMdsad
+
+        vjQdMzVuM3y/cMPxAktW/ula63ZU0iQLtqAC1aUh8v+5mkXNbQeuVhz1afKKVtG9
+
+        cKfD60dxeCLP1wMKX88EARSwr3A1cQLtz3eApZoZQpf2J2DRhITqNPQI8Y+jsQ3w
+
+        GLHk0h8SImO/Qt/+nHZBBGNlKYKxWUN1zyGgm4MfHzNsos5TScKNdvFwT50FLqL8
+
+        IbaA85ZWN1XXLOq1zhcX1eSBiqgARyjk18IlSkKf+mWR8OyxMb3g+mIPx6qNWEBN
+
+        u1Kl08se0rzyZVIdTKFm5Xo7yDWlkMuYJSwues0addrt9ga977BShIbklnoZAQ/r
+
+        0O+MgnekYT9nVvgAbNdIF+HxzvQjpSBu5rnLXHUDyako/RuG9I+ZfS5YaL/UJ5Eq
+
+        pHIx8OPv+laJ5sV81f7rtis1iBqCT1aKnwIDAQABo1MwUTAdBgNVHQ4EFgQUmV4E
+
+        KP6v+xzwg/dINeKxjrgm8jYwHwYDVR0jBBgwFoAUmV4EKP6v+xzwg/dINeKxjrgm
+
+        8jYwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAaSfd57twiOES
+
+        MPony6TtTLt5Km0WQHKkg5MriqPSeccYW2T08C7ElJa3C3cwCVFVKTdb9tk4NSK0
+
+        bDp01MZ1VpkK11xFYLoP0k6PsqAW2Rvw84vz2ixAr+tT8yvDxVatP62ltW+lzy/N
+
+        EMMfippxyC96byD5a8BduQGP7Sc3JZ3oaRwqQ0MZqmc0R6oNjbQCGt24QPSdRuOv
+
+        Q4XC9r4lnXkuzfBHe/oU1ya2cOKhAlXViHZMI3WAA9G956qxAazJnsJGwwULGeau
+
+        pEeVYi5E7qoptXL5wIZq4MYUW1SnA47ziYIBitouK6ARsIxZT6SbUbERPL/QpvBu
+
+        NwKg9NS3JS3KwfnOdxRBPujciG2e0p2ltYnz40HAsO7Kzb8I7nB9a5jkDCU0fOMe
+
+        Fl3F9JcQ44gzTpyWN35bdiEbDMnet5HvLhqBZ7UDKry2kipFNZLG89br6Aq/WIjO
+
+        QmYRJl9JXCVFkWO+i04w958FugKeJqKEEhKy/hQ2d0kKX7pKSwHx
+
+        -----END CERTIFICATE-----
+
+        CERT
+
+        printf ''%s\n'' "$SOURCE_SHA" >"$RUNNER_TEMP/v7-reports/source-sha.txt"
+
+        tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/device-plaintext.tar.gz" v7-reports
+
+        openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/device-plaintext.tar.gz" -outform DER -out "$RUNNER_TEMP/device-report.cms"
+        "$RUNNER_TEMP/device-cert.pem"
+
+        test -s "$RUNNER_TEMP/device-report.cms"
+
+        rm -f "$RUNNER_TEMP/device-plaintext.tar.gz"
+
+        '
+    - name: Upload encrypted evidence only
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: device-compatibility-encrypted-evidence
+        path: ${{ runner.temp }}/device-report.cms
+        retention-days: 7
+        if-no-files-found: error
