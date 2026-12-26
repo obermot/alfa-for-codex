@@ -142,7 +142,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: 91da401b6b49821d6d253c9c4f8323f99177203c
+          ref: b5b34c9c771e918fb1bcf817cd5e156dc3d5bc8a
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-research
@@ -151,10 +151,12 @@ jobs:
             docs/research/nde-regression-protection-20261225/master-compose-g07/probe.py
             docs/research/nde-regression-protection-20261225/registered-synthesis-g09/registry.json
             docs/research/nde-regression-protection-20261225/registered-synthesis-g09/synthesis.py
-            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/observation_diagnostic.py
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/observation_diagnostic_v3.py
             docs/research/nde-regression-protection-20261225/registered-synthesis-g09/roi_diagnostics.py
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/roi_baseline_diagnostic.py
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/test_roi_baseline_diagnostic.py
             docs/research/nde-regression-protection-20261225/registered-synthesis-g09/test_roi_diagnostics.py
-            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/probe-diagnostic-v2.py
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/probe-diagnostic-v3.py
             docs/research/nde-regression-protection-20261225/registered-synthesis-g09/test_synthesis.py
             docs/research/nde-regression-protection-20261225/core-contract/core-delta.zip.b64
             docs/research/nde-regression-protection-20261225/registry-integration/delta.zip.b64
@@ -292,12 +294,14 @@ jobs:
           set -euo pipefail
           umask 077
           root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
-          probe="$root/registered-synthesis-g09/probe-diagnostic-v2.py"
-          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "91da401b6b49821d6d253c9c4f8323f99177203c"
-          test "$(git hash-object "$probe")" = "ba51448d0f0308fc2c2a3a7857b7429c0fc36653"
+          probe="$root/registered-synthesis-g09/probe-diagnostic-v3.py"
+          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "b5b34c9c771e918fb1bcf817cd5e156dc3d5bc8a"
+          test "$(git hash-object "$probe")" = "89ef1b8c37ad426bf23b05d2fcc7ea22349e54b3"
           test "$(git hash-object "$root/registered-synthesis-g09/synthesis.py")" = "9eca2ac61d09ba23d16a8ad8be124b73f730368e"
-          test "$(git hash-object "$root/registered-synthesis-g09/observation_diagnostic.py")" = "3ace12ea76e56905010a201ea48efe6ed57e0978"
+          test "$(git hash-object "$root/registered-synthesis-g09/observation_diagnostic_v3.py")" = "a23f94065a714b5337fa226987cbd7b39cc2bba6"
           test "$(git hash-object "$root/registered-synthesis-g09/roi_diagnostics.py")" = "450c9f85f053e6b6829c426d4e0eea337b6f0b43"
+          test "$(git hash-object "$root/registered-synthesis-g09/roi_baseline_diagnostic.py")" = "e718115f509d46e86e6b9396fedd527678862914"
+          test "$(git hash-object "$root/registered-synthesis-g09/test_roi_baseline_diagnostic.py")" = "b0718c0e907dcaec1a2e75449b4ebdb2016eb0ba"
           test "$(git hash-object "$root/registered-synthesis-g09/test_roi_diagnostics.py")" = "fdb90f6b376ca5e2a419d504f817a3ee6112f9ce"
           test "$(git hash-object "$root/registered-synthesis-g09/registry.json")" = "7b36a2227bc403ff5e33dac38a4255363affc354"
           test "$(git hash-object "$root/registered-synthesis-g09/test_synthesis.py")" = "179422917ba39938aca97b86d1dfca95118c649f"
@@ -310,11 +314,14 @@ jobs:
           grep -x 'G09_SYNTHESIS_TESTS 9 OF 9' "$RUNNER_TEMP/nde-real-reports/synthesis-tests.log"
           "$RUNNER_TEMP/g07-env/bin/python" "$root/registered-synthesis-g09/test_roi_diagnostics.py" >"$RUNNER_TEMP/nde-real-reports/roi-diagnostic-tests.log" 2>&1 || { echo "G09_ROI_DIAGNOSTIC_TESTS_BLOCKED"; exit 1; }
           echo "G09_ROI_DIAGNOSTIC_TESTS_PASS"
+          "$RUNNER_TEMP/g07-env/bin/python" "$root/registered-synthesis-g09/test_roi_baseline_diagnostic.py" >"$RUNNER_TEMP/nde-real-reports/roi-baseline-tests.log" 2>&1 || { echo "G09_ROI_BASELINE_TESTS_BLOCKED"; exit 1; }
+          echo "G09_ROI_BASELINE_TESTS_PASS"
           set +e
           "$RUNNER_TEMP/g07-env/bin/python" "$probe" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
           rc=$?
           set -e
           grep -E '^(G04_PHASE (baseline|injected|candidate) TESTS [0-9]+ FAILURES [0-9]+|G07_MASTER_SIZES_UNIQUE [0-9]+ OF [0-9]+|G09_OBSERVATION (baseline|injected|candidate) MATCHED [0-9]+ OF [0-9]+|NDE_DISPATCH_RESULT WAIT_OWNER_DECISION TESTS 6 FAILURES 0 ERRORS 0 COMPLETE 1|G09_REPAIR_DISPATCH_PASS|G09_BLOCKED [A-Z0-9_]+)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
+          grep -E '^(G09_ROI_BASELINE (UNCHANGED_BASELINE_PERIMETER|CHANGED_ALREADY_NONUNIFORM_PERIMETER|NEW_NONUNIFORM_PERIMETER)|G09_ROI_CAPTURED|G09_ROI_DIAGNOSTIC_INCOMPLETE)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
           exit "$rc"
       - name: Preserve private dispatch evidence without bare repository
         if: always()
