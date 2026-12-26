@@ -1,0 +1,224 @@
+name: NDE E02 Windows checkout guard diagnosis
+on:
+  push:
+    branches:
+      - research/nde-verification-20261225
+    paths:
+      - .github/workflows/nde-e02-windows-guard.yml
+permissions:
+  contents: read
+concurrency:
+  group: nde-isolated-verification-20261225
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Checkout pinned private research only
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/NDE-framework
+          ref: a05c576661e0daa3f5bbd75d1411b60d5151d4ee
+          token: ${{ secrets.NDE_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: nde-research
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            docs/research/nde-regression-protection-20261225/core-contract/core-delta.zip.b64
+            docs/research/nde-regression-protection-20261225/integrated-publication/publication_pilot.py.gz.b64
+            docs/research/nde-regression-protection-20261225/local-execution/queue_pilot.py
+            docs/research/nde-regression-protection-20261225/registry-integration/delta.zip.b64
+            docs/research/nde-regression-protection-20261225/native-patch/delta.zip.b64
+            docs/research/nde-regression-protection-20261225/patch-lifecycle/delta.zip.b64
+            docs/research/nde-regression-protection-20261225/headless-cli/delta.zip.b64
+            docs/research/nde-regression-protection-20261225/patch-lifecycle/windows_fixture_variants.py
+            docs/research/nde-regression-protection-20261225/native-distribution/source.zip.b64
+            docs/research/nde-regression-protection-20261225/project-bridge/assemble_agent_kit.py
+            docs/research/nde-regression-protection-20261225/project-bridge/delta.zip.b64
+            docs/research/nde-regression-protection-20261225/project-bridge/test_shallow.py
+            docs/research/nde-regression-protection-20261225/project-bridge/gradle_oracle.py
+            docs/research/nde-regression-protection-20261225/project-bridge/export_review.py
+            docs/research/nde-regression-protection-20261225/project-bridge/test_export_review.py
+            docs/research/nde-regression-protection-20261225/project-bridge/nde.py
+            docs/research/nde-regression-protection-20261225/project-bridge/assemble_agent_kit_v3.py
+            docs/research/nde-regression-protection-20261225/project-bridge/test_nde.py
+            docs/research/nde-regression-protection-20261225/recipe-registry/experience.py
+            docs/research/nde-regression-protection-20261225/recipe-registry/experience-index.json
+            docs/research/nde-regression-protection-20261225/functional-rules-f01/catalog.json
+            docs/research/nde-regression-protection-20261225/functional-rules-f01/applicability.py
+            docs/research/nde-regression-protection-20261225/functional-rules-f01/probe-fresh-dispatch.py
+            docs/research/nde-regression-protection-20261225/functional-rules-f01/RESULT_FRESH_DISPATCH.json
+            docs/research/nde-regression-protection-20261225/functional-rules-f01/probe-catalog-dispatch.py
+            docs/research/nde-regression-protection-20261225/functional-rules-f01/RESULT_CATALOG_VOICE.json
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/registry.json
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/synthesis.py
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/RESULT_MULTI_REPAIR.json
+            docs/research/nde-regression-protection-20261225/offset-repair-g10/offset_model.py
+            docs/research/nde-regression-protection-20261225/offset-repair-g10/RESULT_HORIZONTAL_REPAIR.json
+            docs/research/nde-regression-protection-20261225/flat-color-g11/interval.py
+            docs/research/nde-regression-protection-20261225/flat-color-g11/provenance.py
+            docs/research/nde-regression-protection-20261225/flat-color-g11/RESULT_INTERVAL_AUDIT.json
+            docs/research/nde-regression-protection-20261225/flat-color-g11/RESULT_PROVENANCE.json
+      - name: Assemble exact v3 kit and verify new and old CLI on Windows
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $checkout = Join-Path $env:GITHUB_WORKSPACE 'nde-research'
+          $results = Join-Path $env:RUNNER_TEMP 'nde-windows-results'
+          New-Item -Force -ItemType Directory $results | Out-Null
+          $driver = Join-Path $env:RUNNER_TEMP 'nde-e02-driver.py'
+          @'
+          import hashlib,json,pathlib,shutil,subprocess,sys
+          checkout=pathlib.Path(sys.argv[1]);results=pathlib.Path(sys.argv[2])
+          work=results.parent/"e02-work";work.mkdir()
+          root=work/"source";root.mkdir()
+          prefix="docs/research/nde-regression-protection-20261225/"
+          def blob(raw):return hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
+          def require(ok,code):
+              if not ok:raise ValueError(code)
+          def run(args,label,expected=0,timeout=180):
+              p=subprocess.run(args,capture_output=True,timeout=timeout)
+              (results/(label+".stdout")).write_bytes(p.stdout)
+              (results/(label+".stderr")).write_bytes(p.stderr)
+              require(p.returncode==expected,"E02_EXIT_"+label)
+              return p.stdout
+          require(subprocess.check_output(["git","-C",str(checkout),"rev-parse","HEAD"]).decode().strip()=="a05c576661e0daa3f5bbd75d1411b60d5151d4ee","E02_CHECKOUT")
+          def clean_checkout(label):
+              proc=subprocess.run(["git","-C",str(checkout),"status","--porcelain=v1","-z","--untracked-files=all"],capture_output=True,timeout=60)
+              (results/("git-status-"+label+".stdout")).write_bytes(proc.stdout)
+              (results/("git-status-"+label+".stderr")).write_bytes(proc.stderr)
+              records=[r for r in proc.stdout.split(b"\0") if r]
+              # Only fixed numeric aggregates, never paths or file contents.
+              print("E02_GUARD",label,"EXIT",proc.returncode,"RECORDS",len(records),flush=True)
+              require(proc.returncode==0,"E02_STATUS_COMMAND")
+              require(not records,"E02_DIRTY_CHECKOUT")
+              head=subprocess.check_output(["git","-C",str(checkout),"rev-parse","HEAD"]).decode().strip()
+              require(head=="a05c576661e0daa3f5bbd75d1411b60d5151d4ee","E02_CHECKOUT")
+          clean_checkout("BEFORE")
+          paths=["core-contract/core-delta.zip.b64","integrated-publication/publication_pilot.py.gz.b64","local-execution/queue_pilot.py","registry-integration/delta.zip.b64","native-patch/delta.zip.b64","patch-lifecycle/delta.zip.b64","headless-cli/delta.zip.b64","patch-lifecycle/windows_fixture_variants.py","native-distribution/source.zip.b64","project-bridge/assemble_agent_kit.py","project-bridge/delta.zip.b64","project-bridge/test_shallow.py","project-bridge/gradle_oracle.py","project-bridge/export_review.py","project-bridge/test_export_review.py","project-bridge/nde.py","project-bridge/assemble_agent_kit_v3.py","project-bridge/test_nde.py","recipe-registry/experience.py","recipe-registry/experience-index.json","functional-rules-f01/catalog.json","functional-rules-f01/applicability.py","functional-rules-f01/probe-fresh-dispatch.py","functional-rules-f01/RESULT_FRESH_DISPATCH.json","functional-rules-f01/probe-catalog-dispatch.py","functional-rules-f01/RESULT_CATALOG_VOICE.json","registered-synthesis-g09/registry.json","registered-synthesis-g09/synthesis.py","registered-synthesis-g09/RESULT_MULTI_REPAIR.json","offset-repair-g10/offset_model.py","offset-repair-g10/RESULT_HORIZONTAL_REPAIR.json","flat-color-g11/interval.py","flat-color-g11/provenance.py","flat-color-g11/RESULT_INTERVAL_AUDIT.json","flat-color-g11/RESULT_PROVENANCE.json"]
+          for name in paths:
+              raw=subprocess.check_output(["git","-C",str(checkout),"show","HEAD:"+prefix+name])
+              dest=root/name;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
+          for path,expected in {"project-bridge/assemble_agent_kit_v3.py":"703e77717b9dd21b6d8e3f0c4b4c35bc42bc9fc5","project-bridge/nde.py":"3eeab5df97a852f6242bbb386807c47942e3fffa","project-bridge/test_nde.py":"04f88872e5233d7baf9ad3545b54a11b07cd347c"}.items():
+              require(blob((root/path).read_bytes())==expected,"E02_SOURCE_PIN")
+          py=[sys.executable,"-B"]
+          kit=work/"kit"
+          run(py+[str(root/"project-bridge/assemble_agent_kit_v3.py"),str(root),str(kit)],"assemble")
+          require(hashlib.sha256((kit/"nde_cli.py").read_bytes()).hexdigest()=="c12817313f8528cea3e4019775829b6f82dc09e01d90420dff984b9912b3557e","E02_OLD_CLI_PIN")
+          manifest={}
+          for row in (kit/"SHA256SUMS").read_text().splitlines():
+              expected,name=row.split("  ",1)
+              path=(kit/name).resolve()
+              require(path.is_relative_to(kit.resolve()) and path.is_file() and name not in manifest,"E02_MANIFEST_PATH")
+              require(hashlib.sha256(path.read_bytes()).hexdigest()==expected,"E02_MANIFEST_HASH")
+              manifest[name]=expected
+          require(set(manifest)=={f.relative_to(kit).as_posix() for f in kit.rglob("*") if f.is_file() and f!=kit/"SHA256SUMS"},"E02_MANIFEST_INVENTORY")
+          print("E02_ASSEMBLED VERIFIED_FILES",len(manifest),flush=True)
+          cli=py+[str(kit/"nde.py")]
+          data=json.loads(run(cli+["experience"],"experience"))
+          require(len(data["entries"])==5 and len(data["review_recipe_ids"])==3 and not data["execution_authorized"] and not data["publication_authorized"],"E02_LIST")
+          require({r["state"] for r in data["entries"]}=={"REVIEW_RECIPE","PARTIAL_REPAIR","DIAGNOSTIC_ONLY"},"E02_STATES")
+          one=json.loads(run(cli+["experience","--id","G11-color-observation"],"diagnostic"))
+          require(len(one["entries"])==1 and one["entries"][0]["state"]=="DIAGNOSTIC_ONLY" and one["review_recipe_ids"]==[],"E02_FILTER")
+          require(json.loads(run(cli+["experience","--id","unknown"],"unknown",2))["state"]=="UNKNOWN","E02_UNKNOWN")
+          test=work/"tests";test.mkdir()
+          for name,source in [("nde.py",kit/"nde.py"),("experience.py",kit/"experience.py"),("test_nde.py",root/"project-bridge/test_nde.py")]:shutil.copyfile(source,test/name)
+          run(py+[str(test/"test_nde.py")],"synthetic-cli-tests")
+          print("E02_CLI_TESTS_PASS",flush=True)
+          print("E02_REAL_EXPERIENCE 5 OF 5",flush=True)
+          old=run(py+[str(kit/"nde_cli.py"),"--help"],"legacy-help")
+          new=run(cli+["--help"],"forwarded-help")
+          require(old==new,"E02_HELP_PARITY")
+          demo=json.loads(run(py+[str(kit/"demo.py"),str(work/"lab")],"legacy-demo",timeout=300))
+          require(demo["state"]=="WAIT_OWNER_DECISION" and demo["status"]["approved"] is False,"E02_DEMO")
+          # Preserve the demo's exact operator-provided arguments; replace only CLI entry.
+          cmd=demo["release_command"]
+          positions=[i for i,x in enumerate(cmd) if pathlib.Path(x).name=="nde_cli.py"]
+          require(len(positions)==1,"E02_FORWARD_TARGET")
+          forward=list(cmd);forward[positions[0]]=str(kit/"nde.py")
+          refused=json.loads(run(forward,"forwarded-release",timeout=180))
+          require(refused["state"]=="WAIT_OWNER_DECISION","E02_RELEASE_GUARD")
+          print("E02_LEGACY_CLI_WAIT_OWNER_DECISION",flush=True)
+          target=kit/"experience-data/recipe-registry/experience-index.json"
+          original=target.read_bytes()
+          try:
+              target.write_bytes(b"{}")
+              require(json.loads(run(cli+["experience"],"tamper",2))["state"]=="BLOCKED","E02_TAMPER")
+          finally:target.write_bytes(original)
+          require(hashlib.sha256(target.read_bytes()).hexdigest()==manifest[target.relative_to(kit).as_posix()],"E02_RESTORE")
+          print("E02_TAMPER_BLOCKED",flush=True)
+          clean_checkout("AFTER")
+          print("E02_SOURCE_UNCHANGED",flush=True)
+          print("E02_PASS",flush=True)
+          '@ | Set-Content -LiteralPath $driver -Encoding utf8NoBOM
+          $log = Join-Path $results 'driver.log'
+          python -c 'import subprocess,sys; f=open(sys.argv[4],"wb"); p=subprocess.run([sys.executable,"-B",sys.argv[1],sys.argv[2],sys.argv[3]],stdout=f,stderr=subprocess.STDOUT); f.close(); sys.exit(p.returncode)' $driver $checkout $results $log
+          $rc = $LASTEXITCODE
+          Get-Content -LiteralPath $log | Where-Object { $_ -match '^E02_(ASSEMBLED VERIFIED_FILES [0-9]+|CLI_TESTS_PASS|REAL_EXPERIENCE 5 OF 5|LEGACY_CLI_WAIT_OWNER_DECISION|TAMPER_BLOCKED|SOURCE_UNCHANGED|PASS)$|^E02_GUARD (BEFORE|AFTER) EXIT [0-9]+ RECORDS [0-9]+$' }
+          Write-Output "E02_DRIVER_EXIT=$rc"
+          exit $rc
+      - name: Encrypt private Windows evidence
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $results = Join-Path $env:RUNNER_TEMP 'nde-windows-results'
+          New-Item -Force -ItemType Directory $results | Out-Null
+          $cert = Join-Path $env:RUNNER_TEMP 'nde-evidence-cert.pem'
+          @'
+          -----BEGIN CERTIFICATE-----
+          MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
+          BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
+          Fw0yNjEyMjExNTM5NTlaFw0yNzAxMjAxNTM5NTlaMCoxKDAmBgNVBAMMH05lemFi
+          dWRrYSBWNyByZXZpZXcgMjAyNjEyMjEgUjIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
+          jwAwggGKAoIBgQDjZyaiDTeKJNh0HaKyQEJkEJsfTQAQIqVcGMGGv+egStuKEDl6
+          if+YIpv8O/wyx+JAzLC7O/phryF7BtYDsn2N4HjHSIINxli3Z5QTsNgRz5UMuXiQ
+          mMofDkqpow4Vu/VxjlkAukzrQvEMhs/6kngG4gX9qHTzeT1YdCraskzlNH8tU9pW
+          BzviBNz0s/I8uSnH2uGVfeoA0G/ehWxGQkOYtQNknGDVtwo3AUMyrP9QVQJivSmX
+          FSlRo+KpezinuTsb82tNvyW9xPFFsp18+k83sVxG54FjkEwIDsohpjwUZKtSFaLA
+          0XHNem9GJ08PiQD3NBymfcS2CKFBJnBOTDN+oR12jW7HppZrwgXWABlIcl+D0otW
+          AuEc5x5uP79RTWGHgtyohy3Fppy74IoH5exlcvpDBXcgwYF7g4QwQlUgXenmnfHF
+          ZB9svEE2Qn9BydOi65+sDRXQrz4qOjhjk0W04j49WRnfP6kK65t0DCq+gr9lp96E
+          xmI6jefzgfqSz4cCAwEAAaNTMFEwHQYDVR0OBBYEFINoEIqtSXzD4PuuitItCIkH
+          A1NkMB8GA1UdIwQYMBaAFINoEIqtSXzD4PuuitItCIkHA1NkMA8GA1UdEwEB/wQF
+          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHXZLNhmBHMeiCtQHKrkC9qq4eKWC8G0
+          jEjy939eZlkbEwFkV623Z2eo18Af9jrLWJyI1j4uU0+SN5/86dRidMRS7O8HGcBE
+          uis7dhHSBlbyqnZScAeZgfjsFUlo0XFhwecgEQPy/+GuA1EMrbGRFP9X3IFXZ4u8
+          NrsApTp9JpKs4HNYCnfSwBc77Tu89pElymSRM7RhfIgxNAS+f/gMXghvd5wUMmWr
+          hvMDM8aZai/3HBzjAxKaw/qzKYTe+vAvG1I/Ww5VZoUQzIwc98MUNT6VO/lB2sx4
+          hFQezEQrp/QdJ/e4DCRGMIoP7pvCRat3Xc/lVcAqYZ5ZsetPMDyrGDmYPAIUn+eF
+          gG7JP6Z4JTFgqTvXa6bxeFRts+JPOKQiR6+bg73QQHPDt3onavy4O5evZ8CgD6+l
+          epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
+          yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
+          -----END CERTIFICATE-----
+          '@ | Set-Content -LiteralPath $cert -Encoding ascii
+          $archive = Join-Path $env:RUNNER_TEMP 'nde-windows-private'
+          python -c 'import shutil,sys; shutil.make_archive(sys.argv[1],"zip",root_dir=sys.argv[2])' $archive $results
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP_FAILED' }
+          $ssl = Get-Command openssl.exe -ErrorAction SilentlyContinue
+          if ($ssl) { $exe = $ssl.Source } else {
+            $git = Get-Command git.exe
+            $exe = Join-Path (Split-Path (Split-Path $git.Source)) 'usr/bin/openssl.exe'
+          }
+          if (-not (Test-Path -LiteralPath $exe)) { throw 'OPENSSL_UNAVAILABLE' }
+          $cms = Join-Path $env:RUNNER_TEMP 'nde-windows-private.cms'
+          & $exe cms -encrypt -binary -aes-256-gcm -in "$archive.zip" -outform DER -out $cms $cert
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $cms)) { throw 'ENCRYPT_FAILED' }
+          Remove-Item -LiteralPath "$archive.zip" -Force
+      - name: Upload encrypted evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nde-e02-windows-guard-encrypted-evidence
+          path: ${{ runner.temp }}/nde-windows-private.cms
+          retention-days: 7
+          if-no-files-found: error
