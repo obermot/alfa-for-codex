@@ -15,12 +15,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
+      - name: Check credential availability without disclosure
+        shell: bash
+        env:
+          NDE_READ_CREDENTIAL: ${{ secrets.NDE_SOURCE_TOKEN }}
+        run: |
+          set -eu
+          if [ -z "$NDE_READ_CREDENTIAL" ]; then echo NDE_SOURCE_TOKEN_MISSING; exit 1; fi
+          echo NDE_SOURCE_TOKEN_PRESENT
       - name: Read pinned canonical NDE source without retaining credentials
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
           ref: b4af2848737ba1022e97c53ac508a33fe73bdce3
-          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
           path: nde-canonical
