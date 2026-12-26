@@ -1,22 +1,22 @@
-name: Diagnostic safety research - full software regression - no APK
+name: Diagnostic integration - full software regression - no APK
 on:
   push:
     branches:
-      - research/diagnostic-safety-full-20261226
+      - assistant/diagnostic-integration-check-20261226
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: diagnostic-safety-research-20261226
+  group: diagnostic-integration-20261226
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 97b998f8ce9c599e74ff13a49e23aa974ec6fe2b
+      SOURCE_SHA: eb898820e409279095fc797886017082b9defca2
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 97b998f8ce9c599e74ff13a49e23aa974ec6fe2b
+          ref: eb898820e409279095fc797886017082b9defca2
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -281,7 +281,7 @@ jobs:
           fi
           echo "Direct PDF gate unit exit: $python_status"
           set +e
-          if python3 docs/research/diagnostic-effectiveness-20261226/verify_safety_inventory.py "$RUNNER_TEMP/v7-reports" "$RUNNER_TEMP/v7-reports/expected-safety-inventory.json"; then
+          if python3 docs/diagnostic-integration-20261226/verify_inventory.py "$RUNNER_TEMP/v7-reports" "$RUNNER_TEMP/v7-reports/expected-safety-inventory.json"; then
             python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$status" --expected-inventory "$RUNNER_TEMP/v7-reports/expected-safety-inventory.json"
             regression_status=$?
           else
@@ -353,7 +353,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: diagnostic-safety-research-encrypted-evidence
+          name: diagnostic-integration-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
