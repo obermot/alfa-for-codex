@@ -161,9 +161,9 @@ jobs:
       - name: Checkout immutable runner sources
         uses: actions/checkout@v4
         with:
-          repository: obermot/nezabudka-for-codex
-          ref: 86e69c261afdc72de89c10c70b04515734e3e21c
-          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          repository: obermot/NDE-framework
+          ref: b4af2848737ba1022e97c53ac508a33fe73bdce3
+          token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-research
           fetch-depth: 1
@@ -188,9 +188,9 @@ jobs:
       - name: Checkout exact private request data only
         uses: actions/checkout@v4
         with:
-          repository: obermot/nezabudka-for-codex
+          repository: obermot/NDE-framework
           ref: ${{ steps.envelope.outputs.request_ref }}
-          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-request
           fetch-depth: 1
@@ -207,7 +207,7 @@ jobs:
           set -euo pipefail
           umask 077
           test "$(git -C nde-request rev-parse HEAD)" = "$REQUEST_REF"
-          test "$(git -C nde-research rev-parse HEAD)" = 86e69c261afdc72de89c10c70b04515734e3e21c
+          test "$(git -C nde-research rev-parse HEAD)" = b4af2848737ba1022e97c53ac508a33fe73bdce3
           mkdir -p "$RUNNER_TEMP/nde-real-reports"
           research="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
           (
