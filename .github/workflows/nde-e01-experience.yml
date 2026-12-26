@@ -1,0 +1,138 @@
+name: NDE E01 read-only experience index validation
+on:
+  push:
+    branches:
+      - research/nde-verification-20261225
+    paths:
+      - .github/workflows/nde-e01-experience.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nde-isolated-verification-20261225
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out exact private laboratory probes
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/NDE-framework
+          ref: 4b375e2dd0b4573238c44cadfa7f76dc2e4b0ee8
+          token: ${{ secrets.NDE_SOURCE_TOKEN }}
+          persist-credentials: false
+          path: nde-research
+          fetch-depth: 1
+          sparse-checkout: |
+            docs/research/nde-regression-protection-20261225/recipe-registry/experience.py
+            docs/research/nde-regression-protection-20261225/recipe-registry/test_experience.py
+            docs/research/nde-regression-protection-20261225/recipe-registry/experience-index.json
+            docs/research/nde-regression-protection-20261225/functional-rules-f01/catalog.json
+            docs/research/nde-regression-protection-20261225/functional-rules-f01/applicability.py
+            docs/research/nde-regression-protection-20261225/functional-rules-f01/probe-fresh-dispatch.py
+            docs/research/nde-regression-protection-20261225/functional-rules-f01/RESULT_FRESH_DISPATCH.json
+            docs/research/nde-regression-protection-20261225/functional-rules-f01/probe-catalog-dispatch.py
+            docs/research/nde-regression-protection-20261225/functional-rules-f01/RESULT_CATALOG_VOICE.json
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/registry.json
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/synthesis.py
+            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/RESULT_MULTI_REPAIR.json
+            docs/research/nde-regression-protection-20261225/offset-repair-g10/offset_model.py
+            docs/research/nde-regression-protection-20261225/offset-repair-g10/RESULT_HORIZONTAL_REPAIR.json
+            docs/research/nde-regression-protection-20261225/flat-color-g11/interval.py
+            docs/research/nde-regression-protection-20261225/flat-color-g11/provenance.py
+            docs/research/nde-regression-protection-20261225/flat-color-g11/RESULT_INTERVAL_AUDIT.json
+            docs/research/nde-regression-protection-20261225/flat-color-g11/RESULT_PROVENANCE.json
+          sparse-checkout-cone-mode: false
+      - name: Validate all pinned experience records without executing recipes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/nde-real-reports"
+          root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
+          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "4b375e2dd0b4573238c44cadfa7f76dc2e4b0ee8"
+          test "$(git hash-object "$root/recipe-registry/experience.py")" = "c52bf472b0bb9092b80c75041368994983c05030"
+          test "$(git hash-object "$root/recipe-registry/test_experience.py")" = "96be9da0bbeb528593a728237d2629e9ff5359c8"
+          test "$(git hash-object "$root/recipe-registry/experience-index.json")" = "86a5a076b15825e033b34343a00dbbb4c1c3f3c4"
+          export PYTHONDONTWRITEBYTECODE=1
+          python3 "$root/recipe-registry/test_experience.py" >"$RUNNER_TEMP/nde-real-reports/tests.log" 2>&1 || { echo "E01_TESTS_BLOCKED"; exit 1; }
+          echo "E01_TESTS_PASS"
+          set +e
+          python3 - "$root" "$RUNNER_TEMP/nde-real-reports" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1 <<'PY'
+          import sys, json
+          from pathlib import Path
+          root, out = map(Path,sys.argv[1:])
+          sys.path.insert(0,str(root/"recipe-registry"))
+          from experience import inspect
+          report=inspect(root,{"path":"recipe-registry/experience-index.json","blob":"86a5a076b15825e033b34343a00dbbb4c1c3f3c4"})
+          if len(report["entries"])!=5 or len(report["review_recipe_ids"])!=3 or report["execution_authorized"] is not False or report["publication_authorized"] is not False: raise ValueError("E01_INVENTORY")
+          states=[r["state"] for r in report["entries"]]
+          if states.count("PARTIAL_REPAIR")!=1 or states.count("DIAGNOSTIC_ONLY")!=1 or any(r["execution_authorized"] is not False or r["publication_authorized"] is not False for r in report["entries"]): raise ValueError("E01_AUTHORITY")
+          (out/"experience-result.json").write_text(json.dumps(report,indent=2))
+          print("E01_ENTRIES 5 OF 5")
+          print("E01_REVIEW 3 PARTIAL 1 DIAGNOSTIC 1")
+          print("E01_NO_EXECUTION_OR_PUBLICATION")
+          print("E01_INDEX_PASS")
+          PY
+          rc=$?
+          set -e
+          grep -E '^(E01_ENTRIES 5 OF 5|E01_REVIEW 3 PARTIAL 1 DIAGNOSTIC 1|E01_NO_EXECUTION_OR_PUBLICATION|E01_INDEX_PASS)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
+          exit "$rc"
+      - name: Verify research checkout remains unchanged
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C nde-research rev-parse HEAD)" = "4b375e2dd0b4573238c44cadfa7f76dc2e4b0ee8"
+          test -z "$(git -C nde-research status --porcelain=v1)"
+          test ! -e nde-product
+          echo "Research checkout unchanged; no product checkout or APK."
+      - name: Encrypt private evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/nde-real-reports" "$RUNNER_TEMP/v7-reports"
+          cat >"$RUNNER_TEMP/nde-evidence-cert.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
+          BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
+          Fw0yNjEyMjExNTM5NTlaFw0yNzAxMjAxNTM5NTlaMCoxKDAmBgNVBAMMH05lemFi
+          dWRrYSBWNyByZXZpZXcgMjAyNjEyMjEgUjIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
+          jwAwggGKAoIBgQDjZyaiDTeKJNh0HaKyQEJkEJsfTQAQIqVcGMGGv+egStuKEDl6
+          if+YIpv8O/wyx+JAzLC7O/phryF7BtYDsn2N4HjHSIINxli3Z5QTsNgRz5UMuXiQ
+          mMofDkqpow4Vu/VxjlkAukzrQvEMhs/6kngG4gX9qHTzeT1YdCraskzlNH8tU9pW
+          BzviBNz0s/I8uSnH2uGVfeoA0G/ehWxGQkOYtQNknGDVtwo3AUMyrP9QVQJivSmX
+          FSlRo+KpezinuTsb82tNvyW9xPFFsp18+k83sVxG54FjkEwIDsohpjwUZKtSFaLA
+          0XHNem9GJ08PiQD3NBymfcS2CKFBJnBOTDN+oR12jW7HppZrwgXWABlIcl+D0otW
+          AuEc5x5uP79RTWGHgtyohy3Fppy74IoH5exlcvpDBXcgwYF7g4QwQlUgXenmnfHF
+          ZB9svEE2Qn9BydOi65+sDRXQrz4qOjhjk0W04j49WRnfP6kK65t0DCq+gr9lp96E
+          xmI6jefzgfqSz4cCAwEAAaNTMFEwHQYDVR0OBBYEFINoEIqtSXzD4PuuitItCIkH
+          A1NkMB8GA1UdIwQYMBaAFINoEIqtSXzD4PuuitItCIkHA1NkMA8GA1UdEwEB/wQF
+          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHXZLNhmBHMeiCtQHKrkC9qq4eKWC8G0
+          jEjy939eZlkbEwFkV623Z2eo18Af9jrLWJyI1j4uU0+SN5/86dRidMRS7O8HGcBE
+          uis7dhHSBlbyqnZScAeZgfjsFUlo0XFhwecgEQPy/+GuA1EMrbGRFP9X3IFXZ4u8
+          NrsApTp9JpKs4HNYCnfSwBc77Tu89pElymSRM7RhfIgxNAS+f/gMXghvd5wUMmWr
+          hvMDM8aZai/3HBzjAxKaw/qzKYTe+vAvG1I/Ww5VZoUQzIwc98MUNT6VO/lB2sx4
+          hFQezEQrp/QdJ/e4DCRGMIoP7pvCRat3Xc/lVcAqYZ5ZsetPMDyrGDmYPAIUn+eF
+          gG7JP6Z4JTFgqTvXa6bxeFRts+JPOKQiR6+bg73QQHPDt3onavy4O5evZ8CgD6+l
+          epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
+          yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
+          -----END CERTIFICATE-----
+          CERT
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/nde-private.tar.gz" nde-real-reports v7-reports
+          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/nde-private.tar.gz" -outform DER -out "$RUNNER_TEMP/nde-private.cms" "$RUNNER_TEMP/nde-evidence-cert.pem"
+          test -s "$RUNNER_TEMP/nde-private.cms"
+          rm -f "$RUNNER_TEMP/nde-private.tar.gz"
+      - name: Upload encrypted evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nde-e01-experience-encrypted-evidence
+          path: ${{ runner.temp }}/nde-private.cms
+          retention-days: 7
+          if-no-files-found: error
