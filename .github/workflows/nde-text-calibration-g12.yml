@@ -134,15 +134,17 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: 0ff3b7c227cd367b2385762a04d6e1b92e585594
+          ref: 4b87a7c3bffe0fdd4ae5721eb6386649b35e2495
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-research
           fetch-depth: 1
           sparse-checkout: |
             docs/research/nde-regression-protection-20261225/font-metrics-g12/ink_metrics.py
-            docs/research/nde-regression-protection-20261225/font-metrics-g12/NdeG12TextCalibrationTest.kt
-            docs/research/nde-regression-protection-20261225/font-metrics-g12/probe-native-calibration.py
+            docs/research/nde-regression-protection-20261225/font-metrics-g12/NdeG12TextCalibrationTest-v2.kt
+            docs/research/nde-regression-protection-20261225/font-metrics-g12/probe-native-calibration-v2.py
+            docs/research/nde-regression-protection-20261225/font-metrics-g12/gradle_failure.py
+            docs/research/nde-regression-protection-20261225/font-metrics-g12/test_gradle_failure.py
           sparse-checkout-cone-mode: false
       - name: Check out exact private revision
         uses: actions/checkout@v4
@@ -239,15 +241,19 @@ jobs:
           umask 077
           mkdir -p "$RUNNER_TEMP/nde-real-reports"
           root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/font-metrics-g12"
-          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "0ff3b7c227cd367b2385762a04d6e1b92e585594"
+          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "4b87a7c3bffe0fdd4ae5721eb6386649b35e2495"
           test "$(git hash-object "$root/ink_metrics.py")" = "3596717211ee6289aa534ce19d0625939eb8aaea"
-          test "$(git hash-object "$root/NdeG12TextCalibrationTest.kt")" = "8c392d383be6b9ab74cd75758e9f1c0c403d192d"
-          test "$(git hash-object "$root/probe-native-calibration.py")" = "626c72eb55c580211d26bd58086a3b1467d661f6"
+          test "$(git hash-object "$root/NdeG12TextCalibrationTest-v2.kt")" = "b57c1ad8aa098612e502c86a56c54ce1979c2a7c"
+          test "$(git hash-object "$root/probe-native-calibration-v2.py")" = "6dd41212cfde9dcd689a28d76234ecc8286ab7b7"
+          test "$(git hash-object "$root/gradle_failure.py")" = "343c0f46495f3419d877a7eda86628969851f785"
+          test "$(git hash-object "$root/test_gradle_failure.py")" = "e67c093742ebf411e2381fc1b37e8412bace822c"
+          python3 -B "$root/test_gradle_failure.py" >"$RUNNER_TEMP/nde-real-reports/classifier.log" 2>&1 || { echo "G12_CLASSIFIER_BLOCKED"; exit 1; }
+          echo "G12_CLASSIFIER_PASS"
           set +e
-          python3 -B "$root/probe-native-calibration.py" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
+          python3 -B "$root/probe-native-calibration-v2.py" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
           rc=$?
           set -e
-          grep -E '^(G12_ANDROID_GRADLE_BLOCKED|G12_DIRECT_ALPHA 4 OF 4|G12_RGB_MODEL_EXACT [0-4] OF 4|G12_CALIBRATION_PASS)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
+          grep -E '^(G12_FAILURE_CLASS (LAB_KOTLIN_COMPILE|KOTLIN_COMPILE|DEPENDENCY_RESOLUTION|LAB_TEST_FAILED|MULTIPLE|UNKNOWN)|G12_ANDROID_GRADLE_BLOCKED|G12_DIRECT_ALPHA 4 OF 4|G12_RGB_MODEL_EXACT [0-4] OF 4|G12_CALIBRATION_PASS)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
           exit "$rc"
       - name: Verify no APK and original checkout restored
         if: always()
