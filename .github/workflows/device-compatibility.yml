@@ -1,4 +1,4 @@
-name: Device compatibility bounded host gate - no APK
+name: Device compatibility full regression - shared rails - no APK
 'on':
   push:
     branches:
@@ -14,9 +14,9 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 90
     env:
-      SOURCE_SHA: 95d0401deefd81dd8ff5189dc4481ee01953349f
+      SOURCE_SHA: 4ab6bdf6df957497fe449bc11568ba5654f4ca17
     steps:
     - name: Restore pinned public dependency seed
       id: publicseed
@@ -85,7 +85,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: obermot/nezabudka-for-codex
-        ref: 95d0401deefd81dd8ff5189dc4481ee01953349f
+        ref: 4ab6bdf6df957497fe449bc11568ba5654f4ca17
         token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
         persist-credentials: false
         fetch-depth: 1
@@ -126,14 +126,35 @@ jobs:
         \        systemProperty('robolectric.dependency.dir', app.layout.buildDirectory.dir('robolectric-sdk').get().asFile.absolutePath)\n\
         \    }\n}\nGRADLE\necho \"Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested\
         \ by Gradle.\"\n"
-    - name: Run bounded host matrix and evidence controls
+    - name: Run full regression with exact non-disclosing inventory gate
       shell: bash
       run: "set -euo pipefail\numask 077\nmkdir -p \"$RUNNER_TEMP/v7-reports\"\n(\n  test \"$(git rev-parse HEAD)\" = \"$SOURCE_SHA\"\
-        \n  python3 -m unittest discover -s ci -p test_device_compatibility_check.py -v\n  python3 ci/system_impact_audit.py\n\
-        \  python3 ci/ui_regex_icu_check.py\n) >\"$RUNNER_TEMP/v7-reports/controls.log\" 2>&1 || { echo \"Compatibility preflight\
-        \ failed; see encrypted report.\"; exit 1; }\npython3 ci/device_compatibility_check.py run --out \"$RUNNER_TEMP/v7-reports/device-host\"\
-        \ --init-script \"$RUNNER_TEMP/v7-ksp.init.gradle\"\ngit diff --exit-code -- app diagnostics reminderdata ci >\"$RUNNER_TEMP/v7-reports/frozen-source.log\"\
-        \ 2>&1 || { echo \"Frozen source changed.\"; exit 1; }"
+        \n  python3 -m unittest discover -s ci -p test_nde_junit_integrity.py -v\n  python3 -m unittest discover -s ci -p\
+        \ test_nde_expected_inventory.py -v\n  python3 -m unittest discover -s ci -p test_device_compatibility_check.py -v\n\
+        \  python3 ci/system_impact_audit.py\n  python3 ci/ui_regex_icu_check.py\n) >\"$RUNNER_TEMP/v7-reports/controls.log\"\
+        \ 2>&1 || { echo \"Compatibility preflight failed; encrypted report retained.\"; exit 1; }\npython3 -c 'import sys;sys.path.insert(0,\"\
+        ci\");from device_compatibility_check import fingerprint;print(fingerprint())' >\"$RUNNER_TEMP/v7-reports/source-before.txt\"\
+        \ 2>\"$RUNNER_TEMP/v7-reports/source-before.log\" || { echo \"Source preflight failed.\"; exit 1; }\nset +e\ngradle\
+        \ --no-daemon --console=plain --max-workers=2 --continue --init-script \"$RUNNER_TEMP/v7-ksp.init.gradle\" :app:testDebugUnitTest\
+        \ :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest :app:lintDebug >\"$RUNNER_TEMP/v7-reports/full-regression.log\"\
+        \ 2>&1\ngradle_status=$?\nset -e\nprintf '%s\\n' \"$gradle_status\" >\"$RUNNER_TEMP/v7-reports/gradle-exit.txt\"\n\
+        for module in app diagnostics reminderdata; do\n  mkdir -p \"$RUNNER_TEMP/v7-reports/full-$module\"\n  if [ -d \"\
+        $module/build/test-results/testDebugUnitTest\" ]; then\n    cp -a \"$module/build/test-results/testDebugUnitTest/.\"\
+        \ \"$RUNNER_TEMP/v7-reports/full-$module/\"\n  fi\ndone\nif [ -f app/build/reports/lint-results-debug.xml ]; then\n\
+        \  cp app/build/reports/lint-results-debug.xml \"$RUNNER_TEMP/v7-reports/lint-results-debug.xml\"\nfi\nset +e\npython3\
+        \ ci/v7_regression_diagnostics.py --reports \"$RUNNER_TEMP/v7-reports\" --gradle-exit \"$gradle_status\" --expected-inventory\
+        \ docs/device-compatibility/expected-full-inventory.json\ninventory_status=$?\npython3 - <<'CHECK_LINT'\nimport xml.etree.ElementTree\
+        \ as E\ntry:\n    issues=E.parse('app/build/reports/lint-results-debug.xml').getroot().findall('issue')\n    counts={k:sum(x.get('severity')==k\
+        \ for x in issues) for k in ('Fatal','Error','Warning','Hint')}\n    print('Lint severity counts:',counts)\n    raise\
+        \ SystemExit(int(bool(counts['Fatal'] or counts['Error'])))\nexcept (OSError,E.ParseError):\n    print('Lint report\
+        \ unavailable or invalid')\n    raise SystemExit(1)\nCHECK_LINT\nlint_status=$?\nset -e\npython3 -c 'import sys;sys.path.insert(0,\"\
+        ci\");from device_compatibility_check import fingerprint;print(fingerprint())' >\"$RUNNER_TEMP/v7-reports/source-after.txt\"\
+        \ 2>\"$RUNNER_TEMP/v7-reports/source-after.log\" || { echo \"Frozen source check failed.\"; exit 1; }\ncmp \"$RUNNER_TEMP/v7-reports/source-before.txt\"\
+        \ \"$RUNNER_TEMP/v7-reports/source-after.txt\"\ngit diff --exit-code -- docs/device-compatibility/expected-full-inventory.json\
+        \ >\"$RUNNER_TEMP/v7-reports/inventory-frozen.log\" 2>&1\npython3 - <<'SAFE_HASH'\nimport os,re\nfrom pathlib import\
+        \ Path\nvalue=Path(os.environ['RUNNER_TEMP'],'v7-reports/source-after.txt').read_text().strip()\nassert re.fullmatch('[a-f0-9]{64}',value)\n\
+        print('Frozen source fingerprint:',value)\nSAFE_HASH\ntest \"$gradle_status\" -eq 0\ntest \"$inventory_status\" -eq\
+        \ 0\ntest \"$lint_status\" -eq 0\n"
     - name: Encrypt private evidence
       if: always()
       shell: bash
