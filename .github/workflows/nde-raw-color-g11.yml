@@ -142,14 +142,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: cedc1cfec3bc46638916908ff550ae1b2f72b913
+          ref: c72b625a622709fea2d66c60c003b7e025d1917d
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-research
           fetch-depth: 1
           sparse-checkout: |
             docs/research/nde-regression-protection-20261225/flat-color-g11/color_observation.py
-            docs/research/nde-regression-protection-20261225/flat-color-g11/probe-raw-color.py
+            docs/research/nde-regression-protection-20261225/flat-color-g11/probe-raw-color-v2.py
             docs/research/nde-regression-protection-20261225/flat-color-g11/test_color_observation.py
             docs/research/nde-regression-protection-20261225/runtime-position-g10/probe-boundary-v2.py
             docs/research/nde-regression-protection-20261225/runtime-position-g10/position_boundary.py
@@ -253,9 +253,9 @@ jobs:
           umask 077
           mkdir -p "$RUNNER_TEMP/nde-real-reports"
           root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
-          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "cedc1cfec3bc46638916908ff550ae1b2f72b913"
+          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "c72b625a622709fea2d66c60c003b7e025d1917d"
           test "$(git hash-object "$root/flat-color-g11/color_observation.py")" = "8ff0df7982a2186fca8aceec6d17c9528283d0b2"
-          test "$(git hash-object "$root/flat-color-g11/probe-raw-color.py")" = "4947f005a9a0bba18cb42163a74d7c9bba77e4af"
+          test "$(git hash-object "$root/flat-color-g11/probe-raw-color-v2.py")" = "3f36cf167903cd005321b762ff89e53045a554bc"
           test "$(git hash-object "$root/flat-color-g11/test_color_observation.py")" = "591d48cca1546c25bb6f11ec749e8375f707bbfb"
           test "$(git hash-object "$root/runtime-position-g10/probe-boundary-v2.py")" = "30c8e08a6e83611bb7fdd5dc126b767394bd4b60"
           test "$(git hash-object "$root/runtime-position-g10/position_boundary.py")" = "623ac3e3174f1883d040aaaeefcdf8918fadc300"
@@ -266,7 +266,7 @@ jobs:
           "$RUNNER_TEMP/g07-env/bin/python" "$root/flat-color-g11/test_color_observation.py" >"$RUNNER_TEMP/nde-real-reports/color-tests.log" 2>&1 || { echo "G11_TESTS_BLOCKED"; exit 1; }
           echo "G11_COLOR_TESTS_PASS"
           set +e
-          "$RUNNER_TEMP/g07-env/bin/python" "$root/flat-color-g11/probe-raw-color.py" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
+          "$RUNNER_TEMP/g07-env/bin/python" "$root/flat-color-g11/probe-raw-color-v2.py" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
           rc=$?
           set -e
           grep -E '^(G04_PHASE color-runtime TESTS [0-9]+ FAILURES [0-9]+|G07_MASTER_SIZES_UNIQUE [0-9]+ OF [0-9]+|G07_PHASE color-runtime MATCHED [0-9]+ OF [0-9]+|G11_PDF_CONTROL_EXACT [0-5] OF 5|G11 (UNAVAILABLE|RENDERERS_DISAGREE|RAW_CODES_WITHIN_2|RAW_CODES_DIFFER) [0-9]+ OF 24|G11_RAW_AUDIT_(COMPLETE|BLOCKED))$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
