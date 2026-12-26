@@ -1,8 +1,8 @@
-name: 034 isolated diagnostic geometry - 26 tests - no APK
+name: 034 placement review - 2 tests - no APK
 on:
   push:
     branches:
-      - assistant/feedback-034-diagnostic-geometry-20261226
+      - assistant/feedback-034-placement-recheck-20261226
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: b19ba9d0fd2c75ce0a2c3d106ac23112e7fb5318
+      SOURCE_SHA: 12fb6f63c8838962412cf5b3f578adbc4ead675a
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: b19ba9d0fd2c75ce0a2c3d106ac23112e7fb5318
+          ref: 12fb6f63c8838962412cf5b3f578adbc4ead675a
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -265,7 +265,7 @@ jobs:
             "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_pdf_review.py'
           ) >"$RUNNER_TEMP/v7-reports/direct-gate-unit.log" 2>&1
           python_status=$?
-          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests 'com.nezabudka.testharness.FinalDiagnosticGeometryTest' --tests 'com.nezabudka.testharness.FinalDiagnosticV7UiTest' >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests 'com.nezabudka.testharness.FinalDiagnosticPlacementReviewTest' >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
           status=$?
           set -e
           printf '%s\n' "$python_status" >"$RUNNER_TEMP/v7-reports/direct-gate-unit-exit.txt"
@@ -286,7 +286,7 @@ jobs:
           from pathlib import Path
           from nde_junit_integrity import read_suite, ReportIntegrityError
           report=Path(sys.argv[1])
-          counts_expected={"FinalDiagnosticGeometryTest":11,"FinalDiagnosticV7UiTest":15}
+          counts_expected={"FinalDiagnosticPlacementReviewTest":2}
           expected=set()
           for name,count in counts_expected.items():
               p=Path("app/src/test/java/com/nezabudka/testharness",name+".kt")
@@ -302,7 +302,7 @@ jobs:
           (report/"targeted-summary.json").write_text(json.dumps({"counts":counts,"inventory_match":match,"expected_count":len(expected),"missing":sorted(expected-seen),"unexpected":sorted(seen-expected)},indent=2))
           print("Targeted inventory:", "MATCH" if match else "MISMATCH")
           print("Targeted counts:",counts,"Expected:",len(expected),"Gradle exit:",sys.argv[2])
-          sys.exit(0 if match and counts["tests"]==26 and not any(counts[k] for k in ("failures","errors","skipped")) and sys.argv[2]=="0" else 1)
+          sys.exit(0 if match and counts["tests"]==2 and not any(counts[k] for k in ("failures","errors","skipped")) and sys.argv[2]=="0" else 1)
           PY
           regression_status=$?
           set -e
@@ -371,7 +371,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback-034-diagnostic-geometry-26-encrypted-evidence
+          name: feedback-034-placement-2-encrypted-evidence
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
