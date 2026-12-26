@@ -1,22 +1,22 @@
-name: 034 full verification and signed test APK - P2 excluded
+name: 035 full verification and signed test APK - Codex diagnostic changes and P2 excluded
 on:
   push:
     branches:
-      - assistant/feedback-034-signed-test-apk-20261226
+      - assistant/feedback-035-signed-test-apk-20261226
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: feedback-034-signed-test-apk-no-p2
+  group: feedback-035-signed-test-apk-no-p2
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 08061a04c4537daf4370197b947c330bd9336db3
+      SOURCE_SHA: 997dca8281468122a1427191d135fe01abc6bca4
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 08061a04c4537daf4370197b947c330bd9336db3
+          ref: 997dca8281468122a1427191d135fe01abc6bca4
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 0
@@ -258,7 +258,7 @@ jobs:
           python3 - <<'PY' >"$RUNNER_TEMP/v7-reports/voice-p2-exclusion.json"
           import json, re
           from pathlib import Path
-          plan = json.loads(Path("docs/releases/0.1.34/PLAN.json").read_text())
+          plan = json.loads(Path("docs/releases/0.1.35/PLAN.json").read_text())
           assert plan["dot"] == "P1_P3_AND_DAILY_EXCEPT_TRANSFERRED_P2_DEFERRED_BY_OWNER"
           assert not plan["hold"]["newAuthorizationRequired"]
           roots = [Path(m) / "src/main" for m in ("app", "diagnostics", "reminderdata")]
@@ -310,16 +310,43 @@ jobs:
           if [ -d app/build/reports ]; then
             find app/build/reports -maxdepth 1 -type f -name 'lint-results*' -exec cp '{}' "$RUNNER_TEMP/v7-reports/" ';'
           fi
-          cat >"$RUNNER_TEMP/v7-reports/expected-functional-inventory.json" <<'JSON'
-          {"modules":{"app":{"expected_count":1735,"expected_sha256":"c5b99ea4e98f82e9ade6cb9c7209e8499b25bdcc51f18f0bf6b1f25c2033488a"},"diagnostics":{"expected_count":17,"expected_sha256":"81d8d7f8d468d1ea97541e2b985b2d3599b5edb9fa538acdcf6fc8fe263d49f9"},"reminderdata":{"expected_count":19,"expected_sha256":"9faec47027ede712c5c7a65127b1a82c08e4568814c84e4e57abd1e6cab69223"}}}
-          JSON
           echo "Direct PDF gate unit exit: $python_status"
           set +e
-          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$status" --expected-inventory "$RUNNER_TEMP/v7-reports/expected-functional-inventory.json"
+          python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$status"
+          diagnostic_status=$?
+          PYTHONPATH=ci python3 - "$RUNNER_TEMP/v7-reports" <<'PY'
+          import sys,json
+          from pathlib import Path
+          from nde_junit_integrity import read_suite,identity_digest,load_expected_inventory
+          reports=Path(sys.argv[1])
+          delta=json.loads(Path("docs/feedback-0.1.34/FULL_EXPECTED_DELTA.json").read_text())
+          added=set(map(tuple,delta["added_app_identities"]))
+          assert len(added)==17 and not delta["removed_identities"]
+          modules=("app","diagnostics","reminderdata")
+          expected=load_expected_inventory(Path(delta["baseline_manifest"]),modules)
+          total=0
+          ok=True
+          for module in modules:
+              seen=set()
+              counts=dict(tests=0,failures=0,errors=0,skipped=0)
+              for f in sorted((reports/("full-"+module)).glob("TEST-*.xml")):
+                  root, row=read_suite(f,seen)
+                  for k in counts: counts[k]+=row[k]
+              extra=added if module=="app" else set()
+              prior=seen-extra
+              match=extra<=seen and (len(prior),identity_digest(prior))==expected[module] and counts["tests"]==len(seen)
+              print("Exact baseline plus approved delta:",module,"MATCH" if match else "MISMATCH",counts)
+              ok=ok and match and not any(counts[k] for k in ("failures","errors","skipped"))
+              total+=counts["tests"]
+          print("Exact full inventory total:",total)
+          sys.exit(0 if ok and total==1788 else 1)
+          PY
           inventory_status=$?
+          test "$diagnostic_status" = 0 && test "$inventory_status" = 0
+          regression_status=$?
           set -e
           test "$python_status" = 0
-          test "$inventory_status" = 0
+          test "$regression_status" = 0
           echo "Full functional regression completed; separate visual acceptance NOT_RUN."
       - name: Admit complete current regression before packaging
         shell: bash
@@ -371,7 +398,7 @@ jobs:
           from pathlib import Path
           from v7_verify_test_apk_031 import inspect,PREVIOUS,PREVIOUS_PROOF
           from v7_license_refresh import scoped_paths,git_blob
-          plan=json.loads(Path("docs/releases/0.1.34/PLAN.json").read_text())
+          plan=json.loads(Path("docs/releases/0.1.35/PLAN.json").read_text())
           out=Path(os.environ["RUNNER_TEMP"],"v7-reports","package")
           bt=Path(os.environ["ANDROID_HOME"],"build-tools","36.0.0")
           assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==os.environ["SOURCE_SHA"]
@@ -386,14 +413,14 @@ jobs:
           assert latest["signature_verify"]==latest["crc"]=="PASS" and latest["sha256"]==plan["latestReceipt"]["apk_sha256"]
           assert latest["package"]==previous["package"]==plan["version"]["applicationId"]
           assert latest["certificate_sha256"]==previous["certificate_sha256"]==plan["version"]["certificate"]
-          assert latest["version_code"]==133 and latest["version_name"]=="0.1.33" and previous["version_code"]<=133
+          assert latest["version_code"]==134 and latest["version_name"]=="0.1.34" and previous["version_code"]<=134
           (out/"previous-apk-proof.json").write_text(json.dumps(previous,indent=2)+"\n")
           (out/"latest-delivered-receipt.json").write_text(json.dumps(latest,indent=2)+"\n")
           PY
-            python3 ci/v7_license_reviewed_delta.py "$reports/runtime.json" "$reports/package" --plan docs/releases/0.1.34/PLAN.json
+            python3 ci/v7_license_reviewed_delta.py "$reports/runtime.json" "$reports/package" --plan docs/releases/0.1.35/PLAN.json
             test -z "$(git diff --name-only HEAD -- .)"
             cp "$reports/package/THIRD_PARTY_LOCK.candidate.json" THIRD_PARTY_LOCK.json
-            python3 ci/assistant_release_gate.py "$reports/runtime.json" --build-id "0.1.34-prepackage" --report "$reports/license-prepackage.md"
+            python3 ci/assistant_release_gate.py "$reports/runtime.json" --build-id "0.1.35-prepackage" --report "$reports/license-prepackage.md"
             PYTHONPATH=ci python3 - <<'PY'
           import json,os,hashlib
           from pathlib import Path
@@ -406,12 +433,12 @@ jobs:
                   assert n["path"] not in notices or notices[n["path"]]==n["sha256"]
                   notices[n["path"]]=n["sha256"]
           assert len(notices)==85
-          parts=[b"Nezabudka 0.1.34 - original third-party licenses and notices\n"]
+          parts=[b"Nezabudka 0.1.35 - original third-party licenses and notices\n"]
           for path,sha in sorted(notices.items()):
               raw=Path(path).read_bytes()
               assert hashlib.sha256(raw).hexdigest()==sha
               parts.extend([("\n\n===== "+path+" | SHA-256 "+sha+" =====\n").encode(),raw,b"\n"])
-          (out/"Nezabudka-0.1.34-licenses.txt").write_bytes(b"".join(parts))
+          (out/"Nezabudka-0.1.35-licenses.txt").write_bytes(b"".join(parts))
           (out/"notice-inventory.json").write_text(json.dumps(notices,indent=2)+"\n")
           PY
           ) >"$reports/package-preconditions.log" 2>&1 || { echo "Exact source/license or signer preconditions blocked; no APK."; exit 1; }
@@ -450,7 +477,7 @@ jobs:
           from v7_verify_test_apk_031 import inspect
           from v7_license_refresh import scoped_paths,git_blob
           root=Path(".").resolve()
-          plan=json.loads(Path("docs/releases/0.1.34/PLAN.json").read_text())
+          plan=json.loads(Path("docs/releases/0.1.35/PLAN.json").read_text())
           reports=Path(os.environ["RUNNER_TEMP"],"v7-reports")
           out=reports/"package"
           apk=Path("app/build/outputs/apk/debug/app-debug.apk")
@@ -469,7 +496,7 @@ jobs:
           latest=json.loads((out/"latest-delivered-receipt.json").read_text())
           assert actual["package"]==latest["package"]==plan["version"]["applicationId"]
           assert actual["certificate_sha256"]==latest["certificate_sha256"]==plan["version"]["certificate"]
-          assert actual["version_code"]==134>latest["version_code"] and actual["version_name"]=="0.1.34"
+          assert actual["version_code"]==135>latest["version_code"] and actual["version_name"]=="0.1.35"
           assert actual["sha256"]!=latest["sha256"] and actual["bytes"]<=150_000_000
           notices=json.loads((out/"notice-inventory.json").read_text())
           with zipfile.ZipFile(apk) as z:
@@ -480,13 +507,13 @@ jobs:
           actual.update(source_checkout=os.environ["SOURCE_SHA"],reviewed_source=plan["candidate_source"],composition_sha256=fp,lock_blob=git_blob(lockpath),lock_sha256=gate.digest(lockpath),license_whole_apk="PASS",static_update_compatibility="PASS",previous_sha256=latest["sha256"],original_notices=len(notices),physical_install_update="NOT_RUN",physical_microphone_and_speaker="NOT_RUN",full_visual_owner_acceptance=False,test_apk=True,regression_run=os.environ["GITHUB_RUN_ID"],regression=plan["regression"])
           (out/"APK.json").write_text(json.dumps(actual,indent=2)+"\n")
           PY
-            python3 ci/assistant_release_gate.py build/assistant-gate/runtime.json --apk "$apk" --build-id "0.1.34-postpackage" --report "$reports/license-postpackage.md"
+            python3 ci/assistant_release_gate.py build/assistant-gate/runtime.json --apk "$apk" --build-id "0.1.35-postpackage" --report "$reports/license-postpackage.md"
           ) >"$reports/package-verify.log" 2>&1 || { echo "Whole APK verification failed; no APK delivery."; exit 1; }
           "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$reports/source-fingerprint-after-package.txt"
           cmp "$reports/source-fingerprint.txt" "$reports/source-fingerprint-after-package.txt"
           git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
           cmp THIRD_PARTY_LOCK.json "$reports/package/THIRD_PARTY_LOCK.candidate.json"
-          cp "$apk" "$reports/Nezabudka-0.1.34-test.apk"
+          cp "$apk" "$reports/Nezabudka-0.1.35-test.apk"
           echo "Verified signed test APK retained in encrypted report only."
       - name: Encrypt detailed logs
         if: always()
@@ -531,7 +558,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback034-no-p2-encrypted-test-apk
+          name: feedback035-no-p2-encrypted-test-apk
           path: ${{ runner.temp }}/v7-report.cms
           retention-days: 3
           if-no-files-found: error
