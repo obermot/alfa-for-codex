@@ -142,7 +142,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: e3251e910784a4d7dbcef3dd798b8ba8a2d3f00a
+          ref: df7ad7cafd67eadebe72f63f572d53fcf657a669
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-research
@@ -291,8 +291,8 @@ jobs:
           umask 077
           root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
           probe="$root/registered-synthesis-g09/probe.py"
-          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "e3251e910784a4d7dbcef3dd798b8ba8a2d3f00a"
-          test "$(git hash-object "$probe")" = "ccc6c81a75977cb75a4ac32a6a401bafd9b0a007"
+          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "df7ad7cafd67eadebe72f63f572d53fcf657a669"
+          test "$(git hash-object "$probe")" = "e0ae3ee5532f58997deea652dbbde1d9c47e3b61"
           test "$(git hash-object "$root/registered-synthesis-g09/synthesis.py")" = "9eca2ac61d09ba23d16a8ad8be124b73f730368e"
           test "$(git hash-object "$root/registered-synthesis-g09/observation.py")" = "3eafdb072a5288535fe97e3686ebcd197f1161af"
           test "$(git hash-object "$root/registered-synthesis-g09/registry.json")" = "7b36a2227bc403ff5e33dac38a4255363affc354"
@@ -308,7 +308,7 @@ jobs:
           "$RUNNER_TEMP/g07-env/bin/python" "$probe" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
           rc=$?
           set -e
-          grep -E '^(G04_PHASE (baseline|injected|candidate) TESTS [0-9]+ FAILURES [0-9]+|G07_MASTER_SIZES_UNIQUE [0-9]+ OF [0-9]+|G09_OBSERVATION (baseline|injected|candidate) MATCHED [0-9]+ OF [0-9]+|NDE_DISPATCH_RESULT WAIT_OWNER_DECISION TESTS 6 FAILURES 0 ERRORS 0 COMPLETE 1|G09_REPAIR_DISPATCH_PASS|G09_BLOCKED)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
+          grep -E '^(G04_PHASE (baseline|injected|candidate) TESTS [0-9]+ FAILURES [0-9]+|G07_MASTER_SIZES_UNIQUE [0-9]+ OF [0-9]+|G09_OBSERVATION (baseline|injected|candidate) MATCHED [0-9]+ OF [0-9]+|NDE_DISPATCH_RESULT WAIT_OWNER_DECISION TESTS 6 FAILURES 0 ERRORS 0 COMPLETE 1|G09_REPAIR_DISPATCH_PASS|G09_BLOCKED [A-Z0-9_]+)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
           exit "$rc"
       - name: Preserve private dispatch evidence without bare repository
         if: always()
