@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: b6eed84fe14674c382017d5a73a247acaeac6ba4
+      SOURCE_SHA: b4f42a9a9285b11d2a3ab8d208bed4a06d81bbc3
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: b6eed84fe14674c382017d5a73a247acaeac6ba4
+          ref: b4f42a9a9285b11d2a3ab8d208bed4a06d81bbc3
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
