@@ -1,4 +1,4 @@
-name: NDE F02 existing bridge and structural localization
+name: NDE F03 simultaneous faults and changed context
 on:
   push:
     branches:
@@ -150,11 +150,26 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: 06b2b8dbf89f2780750f0040a84916914f1bec5b
+          ref: 63348203c512dadd468e923a288ffa153bee80ec
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-research
           fetch-depth: 1
+      - name: Admit r4 with unchanged experience reader
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/nde-real-reports"
+          root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
+          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "63348203c512dadd468e923a288ffa153bee80ec"
+          test "$(git hash-object "$root/recipe-registry/experience.py")" = "c52bf472b0bb9092b80c75041368994983c05030"
+          test "$(git hash-object "$root/recipe-registry/test_experience.py")" = "96be9da0bbeb528593a728237d2629e9ff5359c8"
+          test "$(git hash-object "$root/functional-context-f03/verify-r4.py")" = "cfd1d62c016c5b02d7bb15267629090b7bd6fa10"
+          python3 -B "$root/recipe-registry/test_experience.py" >"$RUNNER_TEMP/nde-real-reports/r4-tests.log" 2>&1 || { echo F03_R4_TESTS_BLOCKED; exit 1; }
+          echo F03_R4_TESTS_PASS
+          python3 -B "$root/functional-context-f03/verify-r4.py" >"$RUNNER_TEMP/nde-real-reports/r4.log" 2>&1 || { echo F03_R4_BLOCKED; exit 1; }
+          grep -E '^F03_R4_(ENTRIES 7 OF 7|UNCHANGED 6 OF 6|AUTHORITY_NONE|PASS)$' "$RUNNER_TEMP/nde-real-reports/r4.log"
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
@@ -242,24 +257,25 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Connect structural candidate to existing review and export
+      - name: Verify simultaneous known failures in changed context
         shell: bash
         working-directory: nde-product
         run: |
           set -euo pipefail
           umask 077
           mkdir -p "$RUNNER_TEMP/nde-real-reports"
-          root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/functional-reuse-f02"
-          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "06b2b8dbf89f2780750f0040a84916914f1bec5b"
-          test "$(git hash-object "$root/probe-bridge.py")" = "aeb1a996fa8494939cc7e8aacc7d79f922dfcbfa"
-          test "$(git hash-object "$root/probe-real-candidates.py")" = "1d65f18217ce885c82eec9d0f0542ba8adbeb91b"
-          test "$(git hash-object "$root/RESULT_REAL_CANDIDATES.json")" = "d640d27e49db75a1988605d015f4b691023a99e6"
-          python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1],encoding="utf-8").read())' "$root/probe-bridge.py"
+          root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
+          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "63348203c512dadd468e923a288ffa153bee80ec"
+          test "$(git hash-object "$root/functional-reuse-f02/probe-bridge.py")" = "aeb1a996fa8494939cc7e8aacc7d79f922dfcbfa"
+          test "$(git hash-object "$root/functional-reuse-f02/probe-real-candidates.py")" = "1d65f18217ce885c82eec9d0f0542ba8adbeb91b"
+          test "$(git hash-object "$root/functional-reuse-f02/RESULT_REAL_CANDIDATES.json")" = "d640d27e49db75a1988605d015f4b691023a99e6"
+          test "$(git hash-object "$root/functional-context-f03/probe-context.py")" = "0aec020cdb38dd2eb987770b0945d5c6946c700d"
+          python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1],encoding="utf-8").read())' "$root/functional-context-f03/probe-context.py"
           set +e
-          python3 -B "$root/probe-bridge.py" >"$RUNNER_TEMP/nde-real-reports/bridge-driver.log" 2>&1
+          python3 -B "$root/functional-context-f03/probe-context.py" >"$RUNNER_TEMP/nde-real-reports/context-driver.log" 2>&1
           rc=$?
           set -e
-          grep -E '^(F02_BRIDGE_KIT_PASS|F02_BRIDGE_LOCALIZATION_PASS|F02_BRIDGE_CASE_PASS|F02_BRIDGE_LOCALIZATION 2 OF 2|F02_BRIDGE_INDEPENDENT_TESTS 14 OF 14|F02_BRIDGE_EXPORTS 2 OF 2|F02_BRIDGE_PASS|F02_BRIDGE_BLOCKED)$' "$RUNNER_TEMP/nde-real-reports/bridge-driver.log" || true
+          grep -E '^(F03_STRUCTURAL_CONTROLS_PASS|F03_REFERENCE_TESTS 7 OF 7|F03_COMBINED_FAILURES 2 OF 2|F03_PARTIAL_REMAINING 1 OF 1|F03_PROTECTED_DECOYS 2 OF 2|F03_REVIEW_TESTS 7 OF 7|F03_REVIEW_EXPORT_PASS|F03_CONTEXT_PASS|F03_CONTEXT_BLOCKED)$' "$RUNNER_TEMP/nde-real-reports/context-driver.log" || true
           exit "$rc"
       - name: Verify no APK and original checkout restored
         if: always()
@@ -313,7 +329,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nde-f02-bridge-encrypted-evidence
+          name: nde-f03-context-encrypted-evidence
           path: ${{ runner.temp }}/nde-private.cms
           retention-days: 7
           if-no-files-found: error
