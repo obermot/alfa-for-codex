@@ -1,4 +1,4 @@
-name: NDE P11C Windows canonical root and manifest path qualification
+name: NDE F04 ready-tool execution localization
 on:
   push:
     branches:
@@ -12,76 +12,170 @@ concurrency:
   group: nde-isolated-verification-20261225
   cancel-in-progress: false
 jobs:
-  verify-windows:
-    runs-on: windows-latest
-    timeout-minutes: 20
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Check out exact admitted tools
-        uses: actions/checkout@v4
-        with:
-          repository: obermot/NDE-framework
-          ref: dd7539fb03bb1a3a11d0ca1cd5cf208bf28c96a5
-          token: ${{ secrets.NDE_SOURCE_TOKEN }}
-          persist-credentials: false
-          fetch-depth: 1
-          sparse-checkout: |
-            /tools/point-repair/
-            /evidence/junit/nde_junit_integrity.py
-          sparse-checkout-cone-mode: false
-          path: nde-tools
-      - name: Check out exact synthetic test sources
-        uses: actions/checkout@v4
-        with:
-          repository: obermot/NDE-framework
-          ref: 8e2f430ec1e8754b85c74b9bae07428fed86decb
-          token: ${{ secrets.NDE_SOURCE_TOKEN }}
-          persist-credentials: false
-          fetch-depth: 1
-          sparse-checkout: |
-            /docs/research/nde-regression-protection-20261225/point-repair-p08/test_frame_guard.py
-            /docs/research/nde-regression-protection-20261225/point-repair-p09/p09-proof.tar.gz
-            /docs/research/nde-regression-protection-20261225/point-repair-p10/p10-proof.tar.gz
-            /docs/research/nde-regression-protection-20261225/point-repair-p11/test_portable_point_guard.py
-            /docs/research/nde-regression-protection-20261225/point-repair-p11/verify_portable_suite_v3.py
-            /docs/research/nde-regression-protection-20261225/point-repair-p11/path-fix/capture_link.py
-            /docs/research/nde-regression-protection-20261225/point-repair-p11/path-fix/test_manifest_path.py
-            /docs/research/nde-regression-protection-20261225/point-repair-p11/root-fix/frame_guard.py
-            /docs/research/nde-regression-protection-20261225/point-repair-p11/root-fix/test_root_path.py
-          sparse-checkout-cone-mode: false
-          path: nde-tests
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13.5'
-          architecture: x64
-      - name: Install only pinned visual test dependencies
-        shell: pwsh
+      - name: Verify exact public JaCoCo and Kotlin archives
+        shell: bash
         run: |
-          python -m pip install --disable-pip-version-check --only-binary=:all: --index-url https://pypi.org/simple "Pillow==12.3.0" "numpy==2.3.5"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify exact driver bytes and run unchanged modules with synthetic fixtures
-        shell: pwsh
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 -o jacoco.zip https://github.com/jacoco/jacoco/releases/download/v0.8.16/jacoco-0.8.16.zip
+          echo 'a7b90535b30a7159dab62d8db0b276ed1f7bc73b7c2354d314503cd34b9c00ba  jacoco.zip' | sha256sum -c -
+          curl -fsSL --retry 2 -o kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.2.20/kotlin-compiler-2.2.20.zip
+          echo '81f0264c9073b5cbbdb3ff8418cf2c5dac076879fc156fa1a6462f5a5acc4420  kotlin.zip' | sha256sum -c -
+          mkdir f04-jacoco
+          unzip -q jacoco.zip -d f04-jacoco
+          unzip -q kotlin.zip
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
+          echo "F04_JACOCO=$RUNNER_TEMP/f04-jacoco" >> "$GITHUB_ENV"
+          echo F04_TOOL_DIGESTS_PASS
+      - name: Independent test spectra and ambiguity controls
+        shell: bash
         run: |
-          git --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:PYTHONUTF8 = '1'
-          # Fixture-only: preserve exact source bytes in disposable test repos.
-          $env:GIT_CONFIG_COUNT = '1'
-          $env:GIT_CONFIG_KEY_0 = 'core.autocrlf'
-          $env:GIT_CONFIG_VALUE_0 = 'false'
-          @'
-          import hashlib, os, pathlib, subprocess, sys
-          repo=pathlib.Path(os.environ['GITHUB_WORKSPACE'])/'nde-tests'
-          path='docs/research/nde-regression-protection-20261225/point-repair-p11/verify_portable_suite_v3.py'
-          sha='bccf72cef45f89cad05bb485267858307f4684ea'
-          commit='8e2f430ec1e8754b85c74b9bae07428fed86decb'
-          def git(*args):
-              return subprocess.check_output(['git','--no-replace-objects','-C',str(repo),*args])
-          assert git('rev-parse','HEAD').decode().strip()==commit
-          assert git('rev-parse',commit+':'+path).decode().strip()==sha
-          raw=git('cat-file','blob',sha)
-          assert hashlib.sha1(f'blob {len(raw)}\0'.encode('ascii')+raw).hexdigest()==sha
-          script=pathlib.Path(os.environ['RUNNER_TEMP'])/'verify_portable_suite_v3.py'
-          script.write_bytes(raw)
-          sys.exit(subprocess.run([sys.executable,'-B',str(script),'--main',str(repo.parent/'nde-tools'),'--research',str(repo),'--research-sha',commit]).returncode)
-          '@ | python -B -
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/probe-coverage.py" <<'PY'
+          """JaCoCo per-test method observations: diagnostic candidate, not cause or repair."""
+          import hashlib,json,os,subprocess,tempfile,zipfile,xml.etree.ElementTree as ET
+          from pathlib import Path
+          
+          TEMP=Path(os.environ["RUNNER_TEMP"])
+          JACOCO=Path(os.environ["F04_JACOCO"])
+          AGENT=JACOCO/"lib/jacocoagent.jar";CLI=JACOCO/"lib/jacococli.jar"
+          SOURCE="""package nde.f04
+          object Policy {
+              fun route(n: Int): Int = if (n == 0) 0 else compute(n)
+              fun deep(n: Int): Int = via(n)
+              fun via(n: Int): Int = compute(n)
+              fun compute(n: Int): Int = n + 1
+              fun unrelated(n: Int): Int = n * 2
+          }
+          fun main(args: Array<String>) {
+              val ok = when (args.single()) {
+                  "route-positive" -> Policy.route(5) == 6
+                  "deep-positive" -> Policy.deep(5) == 6
+                  "route-zero" -> Policy.route(0) == 0
+                  "neighbor" -> Policy.unrelated(4) == 8
+                  else -> error("Unknown test")
+              }
+              println(if (ok) "PASS" else "FAIL")
+              if (!ok) kotlin.system.exitProcess(1)
+          }
+          """
+          CASES=("route-positive","deep-positive","route-zero","neighbor")
+          METHODS={"route","deep","via","compute","unrelated"}
+          def require(ok,code):
+              if not ok:raise RuntimeError(code)
+          def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          def run(args,log):
+              q=subprocess.run([str(x) for x in args],capture_output=True,timeout=120)
+              log.write_bytes(q.stdout+b"\n--- STDERR ---\n"+q.stderr)
+              return q
+          def observation(d,jar,cls,name):
+              h=sha(jar);classhash=sha(cls)
+              q=run(["java","-jar",jar,name],d/(name+"-plain.log"))
+              require((q.returncode,q.stdout.strip()) in ((0,b"PASS"),(1,b"FAIL")),"PLAIN_OUTCOME")
+              execfile=d/(name+".exec")
+              require(not execfile.exists(),"STALE_EXEC")
+              options=f"includes=nde.f04.Policy,output=file,destfile={execfile},append=false,dumponexit=true"
+              s=run(["java",f"-javaagent:{AGENT}={options}","-jar",jar,name],d/(name+"-instrumented.log"))
+              require((q.returncode,q.stdout.strip())==(s.returncode,s.stdout.strip()),"AGENT_BEHAVIOR_CHANGED")
+              require(execfile.is_file() and execfile.stat().st_size>0,"MISSING_EXEC")
+              xml=d/(name+".xml")
+              r=run(["java","-jar",CLI,"report",execfile,"--classfiles",cls,"--xml",xml],d/(name+"-report.log"))
+              combined=(r.stdout+r.stderr).lower()
+              require(r.returncode==0 and xml.is_file() and b"does not match" not in combined and b"do not match" not in combined,"REPORT_FAILED_OR_MISMATCH")
+              root=ET.parse(xml).getroot();classes=root.findall(".//class")
+              require(len(classes)==1 and classes[0].get("name")=="nde/f04/Policy","CLASS_INVENTORY")
+              seen=set();covered=set()
+              for method in classes[0].findall("method"):
+                  n=method.get("name")
+                  if n not in METHODS:continue
+                  require(n not in seen,"AMBIGUOUS_METHOD")
+                  seen.add(n)
+                  rows=[c for c in method.findall("counter") if c.get("type")=="INSTRUCTION"]
+                  require(len(rows)==1,"COUNTER_INVENTORY")
+                  a,b=int(rows[0].get("missed")),int(rows[0].get("covered"))
+                  require(a>=0 and b>=0 and a+b>0,"INVALID_COUNTER")
+                  if b:covered.add(n)
+              require(seen==METHODS and covered and sha(jar)==h and sha(cls)==classhash,"INVENTORY_OR_SOURCE_CHANGED")
+              return {"name":name,"outcome":"PASS" if q.returncode==0 else "FAIL","covered":sorted(covered),
+                      "jar_sha256":h,"class_sha256":classhash,"exec_sha256":sha(execfile),"xml_sha256":sha(xml)}
+          def narrow(rows,expected):
+              # Strict contrast only; not a suspiciousness score or evidence of cause.
+              if len(rows)!=len(expected) or {r["name"] for r in rows}!=set(expected):return {"state":"UNKNOWN","candidates":[]}
+              if len({(r["jar_sha256"],r["class_sha256"]) for r in rows})!=1:return {"state":"UNKNOWN","candidates":[]}
+              if any(r["outcome"] not in ("PASS","FAIL") or not set(r["covered"])<=METHODS for r in rows):return {"state":"UNKNOWN","candidates":[]}
+              fail=[set(r["covered"]) for r in rows if r["outcome"]=="FAIL"]
+              good=[set(r["covered"]) for r in rows if r["outcome"]=="PASS"]
+              if not fail or not good:return {"state":"UNKNOWN","candidates":[]}
+              candidates=sorted(set.intersection(*fail)-set.union(*good))
+              return {"state":"UNIQUE_EXECUTION_CANDIDATE" if len(candidates)==1 else "UNKNOWN","candidates":candidates}
+          def fixture(root,label,source):
+              d=root/label;d.mkdir()
+              src=d/"Fixture.kt";src.write_text(source,encoding="utf-8")
+              jar=d/"fixture.jar";q=run(["kotlinc",src,"-include-runtime","-d",jar],d/"compile.log")
+              require(q.returncode==0 and jar.is_file(),"KOTLIN_COMPILE")
+              cls=d/"Policy.class"
+              with zipfile.ZipFile(jar) as z:cls.write_bytes(z.read("nde/f04/Policy.class"))
+              rows=[observation(d,jar,cls,name) for name in CASES]
+              (d/"observations.json").write_text(json.dumps(rows,indent=2))
+              return rows
+          def main():
+              require(AGENT.is_file() and CLI.is_file(),"JACOCO_INSTALLATION")
+              root=TEMP/"f04-results";root.mkdir()
+              require(SOURCE.count("n + 1")==1,"FIXTURE_PREIMAGE")
+              good=fixture(root,"good",SOURCE)
+              bad=fixture(root,"bad",SOURCE.replace("n + 1","n - 1",1))
+              require(all(r["outcome"]=="PASS" for r in good),"GOOD_BASELINE")
+              require({r["name"] for r in bad if r["outcome"]=="FAIL"}=={"route-positive","deep-positive"},"BAD_OUTCOMES")
+              expected={
+                "route-positive":{"route","compute"},
+                "deep-positive":{"deep","via","compute"},
+                "route-zero":{"route"},
+                "neighbor":{"unrelated"},
+              }
+              for r in good+bad:require(set(r["covered"])==expected[r["name"]],"COVERAGE_CONTRAST")
+              report={}
+              def check(key,rows,expected_names,expected_state,expected_candidates):
+                  result=narrow(rows,expected_names)
+                  require(result=={"state":expected_state,"candidates":expected_candidates},"NARROWING_"+key)
+                  report[key]=result
+              by={r["name"]:r for r in bad}
+              check("single-indirect",[by[n] for n in ("route-positive","route-zero","neighbor")],
+                    ("route-positive","route-zero","neighbor"),"UNIQUE_EXECUTION_CANDIDATE",["compute"])
+              check("two-different-call-paths",bad,CASES,"UNIQUE_EXECUTION_CANDIDATE",["compute"])
+              check("ambiguous",[by[n] for n in ("deep-positive","route-zero","neighbor")],
+                    ("deep-positive","route-zero","neighbor"),"UNKNOWN",["compute","deep","via"])
+              check("all-pass",good,CASES,"UNKNOWN",[])
+              check("incomplete",bad[:-1],CASES,"UNKNOWN",[])
+              mixed=[*bad[:-1],good[-1]]
+              check("mixed-bytecode",mixed,CASES,"UNKNOWN",[])
+              result={"good":good,"bad":bad,"diagnostic":report,"authority":False,"repair_authorized":False}
+              (root/"result.json").write_text(json.dumps(result,indent=2))
+              print("F04_AGENT_EQUIVALENCE 8 OF 8",flush=True)
+              print("F04_METHOD_SPECTRA 8 OF 8",flush=True)
+              print("F04_UNIQUE_INDIRECT 2 OF 2",flush=True)
+              print("F04_ABSTENTION 4 OF 4",flush=True)
+              print("F04_COVERAGE_PASS",flush=True)
+          if __name__=="__main__":main()
+          PY
+          test "$(git hash-object "$RUNNER_TEMP/probe-coverage.py")" = "1d9a7d33f7009fb7de55b125c74557682839c4f1"
+          kotlinc -version
+          python3 -B "$RUNNER_TEMP/probe-coverage.py"
+      - name: Preserve public synthetic reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nde-f04-public-synthetic-results
+          path: |
+            ${{ runner.temp }}/f04-results/**/*.json
+            ${{ runner.temp }}/f04-results/**/*.xml
+            ${{ runner.temp }}/f04-results/**/*.log
+            ${{ runner.temp }}/f04-results/**/*.exec
+          retention-days: 7
+          if-no-files-found: warn
