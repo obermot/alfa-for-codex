@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 362ffed80460ae2ed83b0c648375f48317896e54
+      SOURCE_SHA: 712da1336d0018bb10e5f7e2e35920fd79fe511e
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 362ffed80460ae2ed83b0c648375f48317896e54
+          ref: 712da1336d0018bb10e5f7e2e35920fd79fe511e
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -281,6 +281,27 @@ jobs:
           assert actual==expected
           assert (root/'gradle-exit.txt').read_text().strip()=='0'
           PYTEST
+      - name: Capture four diagnostic reference frames and native text metrics
+        id: capture
+        if: always() && steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          for theme in light dark; do
+            mkdir -p "$RUNNER_TEMP/v7-reports/captures/$theme/ru"
+            NEZ_UI_THEME="$theme" NEZ_UI_LANGUAGE=ru NEZ_V7_PAGES=64,65 NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/captures/$theme/ru" gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" -PpdfVisualMode=record :app:testDebugUnitTest --tests com.nezabudka.testharness.FinalPdf87GoldenTest.referenceCandidates >"$RUNNER_TEMP/v7-reports/capture-$theme.log" 2>&1
+            cp -a app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/capture-tests-$theme"
+          done
+          python3 - <<'PYCAPTURE'
+          import os
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])/'v7-reports/captures'
+          expected={f'{t}/ru/page-{p}-reference.png' for t in ['light','dark'] for p in [64,65]}
+          assert {p.relative_to(root).as_posix() for p in root.rglob('*.png')}==expected
+          print('Four native diagnostic frames and metrics captured; visual acceptance NOT_VERIFIED')
+          PYCAPTURE
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
@@ -300,6 +321,7 @@ jobs:
           test "${{ steps.integrity.outcome }}" = success
           test "${{ steps.derived.outcome }}" = success
           test "${{ steps.regression.outcome }}" = success
+          test "${{ steps.capture.outcome }}" = success
       - name: Encrypt detailed logs
         if: always()
         shell: bash
