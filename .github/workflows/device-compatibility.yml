@@ -19,25 +19,28 @@ jobs:
       shell: bash
       run: "set -euo pipefail\nexport ANDROID_USER_HOME=\"$RUNNER_TEMP/device-android-user\"\nexport ANDROID_AVD_HOME=\"\
         $ANDROID_USER_HOME/avd\"\nmkdir -p \"$ANDROID_AVD_HOME\" \"$RUNNER_TEMP/sdk-diagnostics\"\ntest -c /dev/kvm\n\
-        sudo chmod 666 /dev/kvm\nfree -m\ndf -h \"$RUNNER_TEMP\"\n\"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager\"\
-        \ 'emulator' 'system-images;android-30;google_apis;x86_64' >\"$RUNNER_TEMP/sdk-diagnostics/setup.log\" 2>&1\n\
-        printf 'no\\n' | \"$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager\" create avd --force --name device-compat-30\
-        \ --package 'system-images;android-30;google_apis;x86_64' --device pixel_2 >>\"$RUNNER_TEMP/sdk-diagnostics/setup.log\"\
-        \ 2>&1\n\"$ANDROID_HOME/emulator/emulator\" -accel-check\n\"$ANDROID_HOME/emulator/emulator\" -version |\
-        \ head -n 3\n\"$ANDROID_HOME/emulator/emulator\" -avd device-compat-30 -port 5554 -no-window -no-audio -no-boot-anim\
-        \ -gpu swiftshader_indirect -accel on -memory 2048 -cores 2 -no-snapshot -timezone UTC -camera-back none\
-        \ -camera-front none -verbose >\"$RUNNER_TEMP/sdk-diagnostics/emulator.log\" 2>&1 &\npid=$!\ntrap 'adb -s\
-        \ emulator-5554 emu kill >/dev/null 2>&1 || true' EXIT\nset +e\ntimeout 120 adb -s emulator-5554 wait-for-device\n\
-        wait_status=$?\nset -e\necho \"ADB wait status: $wait_status\"\nbooted=0\nfor attempt in $(seq 1 36); do\n\
-        \  if ! kill -0 \"$pid\"; then echo 'Emulator process ended'; break; fi\n  value=$(timeout 5 adb -s emulator-5554\
-        \ shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r' || true)\n  anim=$(timeout 5 adb -s emulator-5554\
-        \ shell getprop init.svc.bootanim 2>/dev/null | tr -d '\\r' || true)\n  echo \"Boot probe: $attempt sys.boot_completed=$value\
-        \ bootanim=$anim\"\n  if [ \"$value\" = 1 ]; then booted=1; break; fi\n  sleep 5\ndone\nadb -s emulator-5554\
-        \ shell getprop ro.build.version.sdk || true\nadb -s emulator-5554 shell pidof system_server zygote64 surfaceflinger\
-        \ || true\nadb -s emulator-5554 logcat -d -t 300 >\"$RUNNER_TEMP/sdk-diagnostics/system-logcat.txt\" 2>&1\
-        \ || true\nfree -m\ntail -n 80 \"$RUNNER_TEMP/sdk-diagnostics/emulator.log\"\necho '--- SYSTEM DIAGNOSTICS:\
-        \ stock SDK only, no private checkout/app/data ---'\ntail -n 120 \"$RUNNER_TEMP/sdk-diagnostics/system-logcat.txt\"\
-        \nprintf '%s\\n' \"$booted\" >\"$RUNNER_TEMP/sdk-diagnostics/booted.txt\"\ntest \"$booted\" -eq 1\n"
+        sudo chmod 666 /dev/kvm\nsudo apt-get update -qq\nsudo apt-get install -y --no-install-recommends libpulse0\n\
+        free -m\ndf -h \"$RUNNER_TEMP\"\n\"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager\" 'emulator' 'system-images;android-30;google_apis;x86_64'\
+        \ >\"$RUNNER_TEMP/sdk-diagnostics/setup.log\" 2>&1\nprintf 'no\\n' | \"$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager\"\
+        \ create avd --force --name device-compat-30 --package 'system-images;android-30;google_apis;x86_64' --device\
+        \ pixel_2 >>\"$RUNNER_TEMP/sdk-diagnostics/setup.log\" 2>&1\n\"$ANDROID_HOME/emulator/emulator\" -accel-check\n\
+        \"$ANDROID_HOME/emulator/emulator\" -version\nldd \"$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64\"\
+        \ >\"$RUNNER_TEMP/sdk-diagnostics/ldd.txt\"\nif rg -q \"not found\" \"$RUNNER_TEMP/sdk-diagnostics/ldd.txt\"\
+        ; then cat \"$RUNNER_TEMP/sdk-diagnostics/ldd.txt\"; exit 1; fi\n\"$ANDROID_HOME/emulator/emulator\" -avd\
+        \ device-compat-30 -port 5554 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on -memory\
+        \ 2048 -cores 2 -no-snapshot -timezone UTC -camera-back none -camera-front none -verbose >\"$RUNNER_TEMP/sdk-diagnostics/emulator.log\"\
+        \ 2>&1 &\npid=$!\ntrap 'adb -s emulator-5554 emu kill >/dev/null 2>&1 || true' EXIT\nset +e\ntimeout 120\
+        \ adb -s emulator-5554 wait-for-device\nwait_status=$?\nset -e\necho \"ADB wait status: $wait_status\"\n\
+        booted=0\nfor attempt in $(seq 1 36); do\n  if ! kill -0 \"$pid\"; then echo 'Emulator process ended'; break;\
+        \ fi\n  value=$(timeout 5 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\\\
+        r' || true)\n  anim=$(timeout 5 adb -s emulator-5554 shell getprop init.svc.bootanim 2>/dev/null | tr -d\
+        \ '\\r' || true)\n  echo \"Boot probe: $attempt sys.boot_completed=$value bootanim=$anim\"\n  if [ \"$value\"\
+        \ = 1 ]; then booted=1; break; fi\n  sleep 5\ndone\nadb -s emulator-5554 shell getprop ro.build.version.sdk\
+        \ || true\nadb -s emulator-5554 shell pidof system_server zygote64 surfaceflinger || true\nadb -s emulator-5554\
+        \ logcat -d -t 300 >\"$RUNNER_TEMP/sdk-diagnostics/system-logcat.txt\" 2>&1 || true\nfree -m\ntail -n 80\
+        \ \"$RUNNER_TEMP/sdk-diagnostics/emulator.log\"\necho '--- SYSTEM DIAGNOSTICS: stock SDK only, no private\
+        \ checkout/app/data ---'\ntail -n 120 \"$RUNNER_TEMP/sdk-diagnostics/system-logcat.txt\"\nprintf '%s\\n'\
+        \ \"$booted\" >\"$RUNNER_TEMP/sdk-diagnostics/booted.txt\"\ntest \"$booted\" -eq 1\n"
     - name: Retain stock SDK diagnostics only
       if: always()
       uses: actions/upload-artifact@v4
