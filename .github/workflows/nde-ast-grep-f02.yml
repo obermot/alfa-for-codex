@@ -1,4 +1,4 @@
-name: NDE P07B local color and protected-frame capture
+name: NDE P10 durable candidate and linked capture
 on:
   push:
     branches:
@@ -142,6 +142,18 @@ jobs:
             /docs/research/nde-regression-protection-20261225/point-repair-p07/probe-color-capture.py
           sparse-checkout-cone-mode: false
           path: nde-research
+      - name: Check out exact P10 adapter
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/NDE-framework
+          ref: b519b095717c2402c4b858497734bbdf2ad6cc0c
+          token: ${{ secrets.NDE_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            /docs/research/nde-regression-protection-20261225/point-repair-p10/p10-proof.tar.gz
+          sparse-checkout-cone-mode: false
+          path: nde-link
       - name: Check out admitted point guard
         uses: actions/checkout@v4
         with:
@@ -253,11 +265,60 @@ jobs:
           test "$(git hash-object "$probe")" = "b1cb1f4ed92e223165db52ef83ea7d239f915e6d"
           test "$(git hash-object "$P07_GUARD")" = "710c3286c908fa31d7486815c46807eac53e81d9"
           set +e
-          python3 -B "$probe" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
+          pack="$GITHUB_WORKSPACE/nde-link/docs/research/nde-regression-protection-20261225/point-repair-p10/p10-proof.tar.gz"
+          test "$(git hash-object "$pack")" = "15b5bc0850dbf7a2b1edf0109e225c290726aa8b" || exit 1
+          mkdir -p "$RUNNER_TEMP/p10" || exit 1
+          tar -xzf "$pack" -C "$RUNNER_TEMP/p10" || exit 1
+          test "$(git hash-object "$RUNNER_TEMP/p10/capture_link.py")" = "77953bcc42f0f9c1f30a238dafeee1f7ba41aeef" || exit 1
+          test "$(git hash-object "$RUNNER_TEMP/p10/probe_p10.py")" = "307744d755f6fcbd30c4ca184b8682682c0a15ae" || exit 1
+          cp "$P07_GUARD" "$RUNNER_TEMP/p10/point_guard.py" || exit 1
+          export P07_PROBE="$probe"
+          python3 -B "$RUNNER_TEMP/p10/probe_p10.py" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
           rc=$?
           set -e
-          grep -E '^P07B_(GUARD_LOCAL_ACCEPT_SHARED_BLOCK|CAPTURE_(BASE_LIGHT|BASE_DARK|LOCAL_LIGHT|LOCAL_DARK|SHARED_LIGHT)_PASS|CAPTURE_10_FRAMES_10_JUNIT_OUTCOMES|BLOCKED)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
+          grep -E '^P10_(FROZEN_PLAN_SHA256 [0-9a-f]{64}|RECORDS_SHA256 [0-9a-f]{64}|BUNDLE_SHA256 [0-9a-f]{64}|CAPTURE_8_FRAMES_8_JUNIT_OUTCOMES|ORIGINAL_RESTORED|BLOCKED)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
           exit "$rc"
+      - name: Independently restore candidate into fresh Git object store
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B - <<'PY'
+          import os, json, hashlib, subprocess
+          from pathlib import Path
+          temp=Path(os.environ["RUNNER_TEMP"])
+          out=temp/"nde-real-reports"
+          audit=temp/"p10-restore.git"
+          product=Path(os.environ["GITHUB_WORKSPACE"])/"nde-product"
+          records=json.loads((out/"capture-records.json").read_bytes())
+          b=records["bundle"];base=b["requires_base"];candidate=b["candidate"]
+          def need(ok,msg):
+              if not ok:raise RuntimeError(msg)
+          def run(args):
+              return subprocess.run(args,check=True,capture_output=True,timeout=180).stdout
+          def git(*args):return run(["git","-C",str(audit),*args]).decode().strip()
+          try:
+              need(base==os.environ["SOURCE_SHA"],"BASE")
+              bundle=out/"candidate.bundle"
+              need(hashlib.sha256(bundle.read_bytes()).hexdigest()==b["sha256"],"BUNDLE_DIGEST")
+              run(["git","init","--bare",str(audit)])
+              git("fetch","--depth=1","--no-tags",product.as_uri(),base)
+              need(git("rev-parse","FETCH_HEAD")==base,"FRESH_BASE")
+              absent=subprocess.run(["git","-C",str(audit),"cat-file","-e",candidate],capture_output=True).returncode!=0
+              need(absent,"CANDIDATE_ALREADY_PRESENT")
+              git("bundle","verify",str(bundle))
+              git("fetch","--no-tags",str(bundle),b["ref"])
+              need(git("rev-parse","FETCH_HEAD")==candidate,"RESTORE_SHA")
+              cmd=["python3","-B",str(temp/"p10/point_guard.py"),"--repo",str(audit),"--contract",str(out/"source.json"),"--contract-sha256",hashlib.sha256((out/"source.json").read_bytes()).hexdigest(),"--candidate",candidate]
+              result=json.loads(run(cmd))
+              need(result["state"]=="EXACT_SOURCE_SCOPE" and result["publication_authorized"] is False,"RESTORED_SCOPE")
+              (out/"restored-source.json").write_text(json.dumps({"candidate_initially_absent":absent,"scope":result,"tree":git("rev-parse",candidate+"^{tree}"),"bundle_sha256":b["sha256"]},sort_keys=True))
+              print("P10_INDEPENDENT_GIT_RESTORE_PASS")
+          except Exception as exc:
+              (out/"restore-blocked.txt").write_text(type(exc).__name__+": "+str(exc))
+              print("P10_INDEPENDENT_GIT_RESTORE_BLOCKED")
+              raise SystemExit(1)
+          PY
       - name: Stop isolated Gradle daemon
         if: always()
         shell: bash
@@ -317,7 +378,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nde-p07b-color-encrypted-evidence
+          name: nde-p10-linked-capture-encrypted-evidence
           path: ${{ runner.temp }}/nde-private.cms
           retention-days: 7
           if-no-files-found: error
