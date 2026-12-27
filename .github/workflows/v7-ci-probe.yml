@@ -1,8 +1,8 @@
-name: Combined pre-APK 1855 protected functional regression - NO APK
+name: Pre-distribution protected captures and license inventory - NO APK
 on:
   push:
     branches:
-      - assistant/pre-apk036-combined-regression-20261227
+      - assistant/pre-apk036-distribution-20261227
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: bad9bad74b36a4e5999ac19e90f920da4e67c934
+      SOURCE_SHA: 677c7ff7fa758ef3fb884f471d9caefa434d2788
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: bad9bad74b36a4e5999ac19e90f920da4e67c934
+          ref: 677c7ff7fa758ef3fb884f471d9caefa434d2788
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -250,67 +250,186 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Verify direct PDF gate and run full functional regression
-        id: full
+      - name: Read-only actual dependency inventory and prior signer continuity
+        id: preflight
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          set +e
-          (
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_reference_check.py' &&
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_direct_gate_entry.py' &&
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_pdf_review.py'
-          ) >"$RUNNER_TEMP/v7-reports/direct-gate-unit.log" 2>&1
-          python_status=$?
-          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest :app:lintDebug >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          status=$?
-          set -e
-          printf '%s\n' "$python_status" >"$RUNNER_TEMP/v7-reports/direct-gate-unit-exit.txt"
-          printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/gradle-exit.txt"
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              mkdir -p "$RUNNER_TEMP/v7-reports/full-$module"
-              cp -a "$module/build/test-results/testDebugUnitTest/." "$RUNNER_TEMP/v7-reports/full-$module/"
-            fi
-          done
-          if [ -d app/build/reports ]; then
-            find app/build/reports -maxdepth 1 -type f -name 'lint-results*' -exec cp '{}' "$RUNNER_TEMP/v7-reports/" ';'
-          fi
-          echo "Direct PDF gate unit exit: $python_status"
-          set +e
-          python3 - <<'PYINVENTORY'
-          import sys,json,os,importlib.util
+          reports="$RUNNER_TEMP/v7-reports"
+          gradle --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$reports/license-inventory.log" 2>&1
+          keytool -list -v -keystore app/alpha-debug.keystore -storepass android -alias androiddebugkey >"$reports/signer-certificate.txt" 2>&1
+          PYTHONPATH=ci python3 - <<'PY'
+          import json,os,re,hashlib,subprocess
           from pathlib import Path
-          spec=importlib.util.spec_from_file_location('protected_diagnostics_inventory','docs/diagnostic-single-screen-20261226/verify_inventory.py')
-          protected=importlib.util.module_from_spec(spec);spec.loader.exec_module(protected)
-          delta=json.loads(Path('docs/feedback-0.1.35-ui/EXPECTED_DELTA.json').read_text())
-          assert delta['protected_count']==1834 and delta['new_count']==7 and delta['removed']==[]
-          protected.ADDITIONS|={tuple(x) for x in delta['additions']}
-          media=json.loads(Path('docs/pre-apk036-media-faults-20261227/EXPECTED.json').read_text())
-          assert media['protected_count']==1841 and media['full_expected_count']==1855 and len(media['additions'])==14 and media['removed']==[]
-          added={tuple(x) for x in media['additions']}
-          assert len(added)==14 and not added.intersection(protected.ADDITIONS)
-          protected.ADDITIONS|=added
+          import assistant_release_gate as gate
+          from v7_license_refresh import scoped_paths,git_blob
           root=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
-          result=protected.verify(root)
-          assert sum(m['expected_count'] for m in result['modules'].values())==1855
-          (root/'expected-safety-inventory.json').write_text(json.dumps(result)+'\n')
-          print('Protected1834 identities plus7 UI and14 media additions: MATCH')
-          PYINVENTORY
-          inventory_status=$?
-          if [ "$inventory_status" = 0 ]; then
-            python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$status" --expected-inventory "$RUNNER_TEMP/v7-reports/expected-safety-inventory.json"
-            regression_status=$?
-          else
-            regression_status=1
-          fi
-          set -e
-          test "$python_status" = 0
-          test "$regression_status" = 0
-          echo "Full functional regression completed; separate visual acceptance NOT_RUN."
+          plan=json.loads(Path('docs/pre-apk036-distribution-20261227/SOURCE_SCOPE.json').read_text())
+          assert scoped_paths()==plan['current_tree']
+          assert git_blob(Path('THIRD_PARTY_LOCK.json'))==plan['prior_lock_blob']
+          assert git_blob(Path('app/alpha-debug.keystore'))==plan['signer_keystore_blob']
+          lock=json.loads(Path('THIRD_PARTY_LOCK.json').read_text())
+          inv=json.loads((root/'runtime.json').read_text())
+          expected={x['coordinate']:x['sha256'] for x in lock['components']}
+          actual={x['coordinate']:x['sha256'] for x in inv}
+          assert len(expected)==len(actual)==len(inv)==65 and actual==expected
+          assert len(lock['resources'])==187 and len(lock['models'])==3
+          cert=re.search(r'SHA256:\s*([0-9A-F:]+)',(root/'signer-certificate.txt').read_text())
+          assert cert and cert[1].replace(':','').lower()==plan['version']['certificate']
+          fp=gate.composition(Path.cwd(),inv)
+          issues=gate.validate(lock,inv,fp,Path.cwd())
+          stale=['Missing/stale approval for actual code/resources/ASR descriptors/runtime binaries']
+          proof={'source':os.environ['SOURCE_SHA'],'scope_count':len(plan['current_tree']),'runtime_count':len(inv),'resources':len(lock['resources']),'models':len(lock['models']),'certificate_sha256':plan['version']['certificate'],'composition_sha256':fp,'old_lock_issues':issues,'state':'EXPECTED_STALE_ONLY_NOT_ADMITTED' if issues==stale else 'BLOCKED_UNEXPECTED_ISSUES','apk_created':False}
+          (root/'distribution-preflight.json').write_text(json.dumps(proof,indent=2)+'\n')
+          print('Runtime pins and signer:',len(inv),'matched; old lock:',proof['state'])
+          assert issues==stale
+          PY
+      - name: Capture 28 predeclared protected reference frames in both themes
+        id: capture
+        if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          reports="$RUNNER_TEMP/v7-reports"
+          for theme in light dark; do
+            mkdir -p "$reports/visual-captures/$theme"
+            NEZ_UI_THEME="$theme" NEZ_UI_LANGUAGE=ru NEZ_V7_PAGES=1,2,3,4,5,6,8,13,21,22,64,65,75,76 NEZ_V7_CAPTURE_DIR="$reports/visual-captures/$theme" gradle --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest -PpdfVisualMode=record --tests com.nezabudka.testharness.FinalPdf87GoldenTest.referenceCandidates >"$reports/capture-$theme.log" 2>&1
+            cp -a app/build/test-results/testDebugUnitTest "$reports/capture-junit-$theme"
+          done
+          "$RUNNER_TEMP/v7-py/bin/python" - <<'PY'
+          import os,sys,json,hashlib
+          from pathlib import Path
+          from PIL import Image
+          sys.path.insert(0,'ci')
+          from nde_junit_integrity import read_suite
+          root=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
+          contract=json.loads(Path('docs/pre-apk036-distribution-20261227/VISUAL_CONTRACT.json').read_text())
+          cases={}
+          for theme in ('light','dark'):
+              seen=set()
+              for p in (root/('capture-junit-'+theme)).glob('TEST-*.xml'):
+                  _,counts=read_suite(p,seen)
+                  assert counts==dict(tests=1,failures=0,errors=0,skipped=0)
+              assert seen=={('com.nezabudka.testharness.FinalPdf87GoldenTest','referenceCandidates')}
+              expected={f'page-{p:02d}-reference.png' for p in contract['pages']}
+              assert {x.name for x in (root/'visual-captures'/theme).glob('*.png')}==expected
+              for page in contract['pages']:
+                  case=f'{theme}-{page:02d}'
+                  p=root/'visual-captures'/theme/f'page-{page:02d}-reference.png'
+                  digest=hashlib.sha256(p.read_bytes()).hexdigest()
+                  with Image.open(p) as im:
+                      assert im.size==tuple(contract['cases'][case]['size']) and im.mode in ('RGB','RGBA') and not im.info
+                  cases[case]={'sha256':digest,'bytes_match':digest==contract['baseline_frames'][case]['sha256']}
+          result={'source':os.environ['SOURCE_SHA'],'cases':cases,'count':len(cases),'byte_identical':sum(c['bytes_match'] for c in cases.values()),'status':'CAPTURE_COMPLETE_DECODED_REVIEW_PENDING'}
+          (root/'protected-capture-inventory.json').write_text(json.dumps(result,indent=2)+'\n')
+          assert len(cases)==28
+          print('28 protected captures; exact PNG byte matches:',result['byte_identical'],'; decoded review separately required.')
+          PY
+          cat >"$reports/nde-frame_guard.py" <<'NDE_FRAME_GUARD_PINNED'
+          #!/usr/bin/env python3
+          """Read-only bounded decoded-PNG comparison using Pillow and NumPy."""
+          import argparse, hashlib, io, json, re, sys
+          from pathlib import Path, PurePosixPath
+          import numpy as np
+          from PIL import Image
+          
+          MAX_BYTES = 32 * 1024 * 1024
+          MAX_PIXELS = 10_000_000
+          class Unknown(ValueError): pass
+          
+          def need(condition, reason):
+              if not condition: raise Unknown(reason)
+          
+          def unique(pairs):
+              obj = {}
+              for k, v in pairs:
+                  need(k not in obj, 'DUPLICATE_KEY'); obj[k] = v
+              return obj
+          
+          def pinned(path, digest, limit=MAX_BYTES):
+              need(type(digest) is str and re.fullmatch(r'[0-9a-f]{64}', digest), 'DIGEST_FORMAT')
+              with path.open('rb') as f: data = f.read(limit + 1)
+              need(len(data) <= limit, 'SIZE_LIMIT')
+              need(hashlib.sha256(data).hexdigest() == digest, 'DIGEST_MISMATCH')
+              return data
+          
+          def document(path, digest):
+              return json.loads(pinned(path, digest, 1_048_576), object_pairs_hook=unique)
+          
+          def keys(obj, expected):
+              need(type(obj) is dict and set(obj) == set(expected), 'SCHEMA')
+          
+          def ints(seq, count, low, high):
+              need(type(seq) is list and len(seq) == count and all(type(x) is int and low <= x <= high for x in seq), 'INTEGER_RANGE')
+              return seq
+          
+          def read_frame(root, item, size):
+              keys(item, ('path', 'sha256'))
+              name = item['path']; need(type(name) is str and name and '\\' not in name, 'PATH')
+              rel = PurePosixPath(name); need(not rel.is_absolute() and '..' not in rel.parts, 'PATH')
+              path = (root / rel).resolve(); need(path.is_relative_to(root) and path.is_file(), 'PATH')
+              raw = pinned(path, item['sha256'])
+              with Image.open(io.BytesIO(raw)) as im:
+                  need(im.format == 'PNG' and im.size == tuple(size) and getattr(im, 'n_frames', 1) == 1, 'FRAME_FORMAT_OR_SIZE')
+                  # Only the measured RGB/RGBA decoded-sample route is admitted. Reject
+                  # profile/gamma/other metadata rather than silently reinterpret color.
+                  need(im.mode in ('RGB','RGBA') and not im.info, 'UNSUPPORTED_IMAGE_METADATA_OR_MODE')
+                  return np.array(im.convert('RGBA'))
+          
+          def compare(root, spec, evidence):
+              keys(spec, ('size', 'roi', 'transition')); keys(evidence, ('before','after'))
+              w,h = ints(spec['size'],2,1,MAX_PIXELS); need(w*h <= MAX_PIXELS, 'PIXEL_LIMIT')
+              roi, transition = spec['roi'], spec['transition']
+              if roi is None: need(transition is None, 'UNCHANGED_CONTRACT')
+              else:
+                  x0,y0,x1,y1 = ints(roi,4,0,MAX_PIXELS)
+                  need(x0<x1<=w and y0<y1<=h, 'ROI_BOUNDS')
+                  keys(transition,('old','new'))
+                  old=ints(transition['old'],4,0,255); new=ints(transition['new'],4,0,255)
+                  need(old != new and old[3] == new[3] == 255, 'OPAQUE_COLOR_CONTRACT')
+              a,b = (read_frame(root,evidence[k],(w,h)) for k in ('before','after'))
+              delta = np.any(a != b,axis=2); total=int(delta.sum())
+              inside=hits=0
+              if roi is not None:
+                  region=np.s_[y0:y1,x0:x1]; inside=int(delta[region].sum())
+                  hits=int((np.all(a[region]==old,axis=2)&np.all(b[region]==new,axis=2)).sum())
+              outside=total-inside
+              ok=outside==0 and (hits>0 if roi is not None else total==0)
+              return dict(state='OBSERVED_FRAME_SCOPE' if ok else 'FRAME_MISMATCH', changed=total,
+                          inside=inside,outside=outside,exact_transition=hits)
+          
+          def inspect(root, contract, evidence):
+              keys(contract,('cases',)); keys(evidence,('cases',))
+              specs,actual=contract['cases'],evidence['cases']
+              need(type(specs) is dict and type(actual) is dict and 1<=len(specs)<=32 and set(specs)==set(actual), 'CASE_INVENTORY')
+              need(all(re.fullmatch(r'[A-Za-z0-9_-]{1,64}',s) for s in specs), 'CASE_NAME')
+              results={}
+              for name in sorted(specs):
+                  try: results[name]=compare(root,specs[name],actual[name])
+                  except (ValueError,OSError,TypeError,Image.DecompressionBombError) as e:
+                      results[name]={'state':'UNKNOWN','reason':str(e) if isinstance(e,Unknown) else type(e).__name__}
+              states={r['state'] for r in results.values()}
+              state='FRAME_MISMATCH' if 'FRAME_MISMATCH' in states else ('UNKNOWN' if 'UNKNOWN' in states else 'OBSERVED_FRAME_SCOPE')
+              return dict(state=state,cases=results)
+          
+          def main():
+              p=argparse.ArgumentParser(description=__doc__)
+              for name in ('root','contract','evidence'): p.add_argument('--'+name,type=Path,required=True)
+              for name in ('contract','evidence'): p.add_argument('--'+name+'-sha256',required=True)
+              a=p.parse_args()
+              try: r=inspect(a.root.resolve(),document(a.contract,a.contract_sha256),document(a.evidence,a.evidence_sha256))
+              except (ValueError,OSError,TypeError) as e: r={'state':'UNKNOWN','reason':str(e) if isinstance(e,Unknown) else type(e).__name__}
+              r.update(contract_sha256=a.contract_sha256,evidence_sha256=a.evidence_sha256,behavior_verified=False,test_skip_authorized=False,publication_authorized=False)
+              print(json.dumps(r,sort_keys=True)); return {'OBSERVED_FRAME_SCOPE':0,'FRAME_MISMATCH':2,'UNKNOWN':3}[r['state']]
+          
+          if __name__=='__main__': sys.exit(main())
+          NDE_FRAME_GUARD_PINNED
+          test "$(git hash-object "$reports/nde-frame_guard.py")" = "d921fe679289179e57907bbdd12bf7c0d78ebf34"
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
@@ -329,7 +448,8 @@ jobs:
           echo "Frozen source verified; no APK generated."
           test "${{ steps.integrity.outcome }}" = success
           test "${{ steps.derived.outcome }}" = success
-          test "${{ steps.full.outcome }}" = success
+          test "${{ steps.preflight.outcome }}" = success
+          test "${{ steps.capture.outcome }}" = success
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -373,7 +493,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pre-apk036-combined-1855-encrypted-no-apk
+          name: pre-apk036-distribution-encrypted-no-apk
           path: ${{ runner.temp }}/v7-report.cms
           compression-level: 0
           retention-days: 3
