@@ -1,4 +1,4 @@
-name: NDE P10 durable candidate and linked capture
+name: NDE P11B Windows qualification of exact path-fix candidate
 on:
   push:
     branches:
@@ -8,377 +8,74 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 concurrency:
   group: nde-isolated-verification-20261225
   cancel-in-progress: false
 jobs:
-  verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    env:
-      SOURCE_SHA: 61efedbb8e08ebe4feea7b505783d2f945e79ef2
+  verify-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
     steps:
-      - name: Restore pinned public dependency seed
-        id: publicseed
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: '17591536841'
-          run-id: '51162031439'
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/v7-public-seed
-          merge-multiple: true
-      - name: Independently verify public seed before private checkout
-        shell: bash
-        env:
-          SEED_DOWNLOAD: ${{ steps.publicseed.outcome }}
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/v7-reports"
-          if [ "$SEED_DOWNLOAD" != success ]; then
-            printf '%s\n' 'CACHE_NOT_USED: pinned artifact unavailable; ordinary Gradle resolution.' >"$RUNNER_TEMP/v7-reports/public-cache-verification.txt"
-            exit 0
-          fi
-          python3 - <<'PY'
-          import concurrent.futures, hashlib, os, re, tarfile, urllib.request
-          from pathlib import Path, PurePosixPath
-          temp=Path(os.environ["RUNNER_TEMP"])
-          seed=temp/"v7-public-seed"
-          report=temp/"v7-reports/public-cache-verification.txt"
-          def digest(data): return hashlib.sha256(data).hexdigest()
-          package={
-              "modules-2.tar.gz":"11fbeab9dfb5db928d51e6acc2a624ef9e44027d08691affec479e203524c74a",
-              "seed-manifest.sha256":"8cb8d726b916a284b9bee8ba8c5af34684334b45e94f6fe13900d79088eca6de",
-              "verification-metadata.xml":"d21bf7f4cae20ef248a20c78b991b9e425c4eb57f8e7ae718afc925b757cb4a5"}
-          def require(condition, message):
-              if not condition: raise RuntimeError(message)
-          for name, sha in package.items():
-              require(digest((seed/name).read_bytes())==sha,"Pinned seed package integrity mismatch: "+name)
-          manifest={}
-          for line in (seed/"seed-manifest.sha256").read_text().splitlines():
-              sha, path=line.split("  ",1)
-              require(re.fullmatch(r"[a-f0-9]{64}",sha) and path not in manifest,"Invalid manifest")
-              manifest[path]=sha
-          files={}
-          maven={}
-          with tarfile.open(seed/"modules-2.tar.gz","r:gz") as tar:
-              seen=set()
-              for member in tar.getmembers():
-                  path=PurePosixPath(member.name)
-                  require(path.parts and path.parts[0]=="modules-2" and not path.is_absolute() and ".." not in path.parts and (member.isfile() or member.isdir()),"Unsafe cache member")
-                  require(str(path) not in seen,"Duplicate cache member")
-                  seen.add(str(path))
-                  if not member.isfile(): continue
-                  data=tar.extractfile(member).read()
-                  require(str(path) in manifest and digest(data)==manifest[str(path)],"Seed member hash mismatch")
-                  files[str(path)]=data
-                  if len(path.parts)>1 and path.parts[1]=="files-2.1":
-                      require(len(path.parts)==7,"Unexpected Maven cache path")
-                      _,_,group,artifact,version,sha1,name=path.parts
-                      require(all(re.fullmatch(r"[a-zA-Z0-9._-]+",part) for part in (group,artifact,version,name)),"Invalid Maven coordinate")
-                      require(re.fullmatch(r"[0-9a-f]{1,40}",sha1) and hashlib.sha1(data).hexdigest()==sha1.zfill(40),"Maven cache address mismatch")
-                      rel="/".join([group.replace(".","/"),artifact,version,name])
-                      require(rel not in maven,"Duplicate Maven coordinate")
-                      maven[rel]=digest(data)
-              require(set(files)==set(manifest) and len(maven)==14,"Incomplete or unexpected seed scope")
-              require(maven.get("com/google/devtools/ksp/symbol-processing-gradle-plugin/2.2.20-2.0.3/symbol-processing-gradle-plugin-2.2.20-2.0.3.pom")=="01ee51f4999287f01faf38c80d81f9968462f77f8770c7faaec916784386cbf3","POM does not match prior private evidence")
-              roots=("https://maven-central.storage-download.googleapis.com/maven2/","https://repo.maven.apache.org/maven2/")
-              def verify(item):
-                  rel, expected=item
-                  # A missing checksum sidecar does not mean an artifact is missing.
-                  # Independently fetch its original bytes from the same official
-                  # Maven roots and hash them. Never admit unverifiable bytes.
-                  for root in roots:
-                      try:
-                          with urllib.request.urlopen(root+rel+".sha256", timeout=12) as response:
-                              value=response.read(512).decode("ascii").strip().split()
-                          if not value or not re.fullmatch(r"[a-fA-F0-9]{64}",value[0]): continue
-                          if value[0].lower()!=expected:
-                              return ("MISMATCH",rel,root+" (sidecar)")
-                          return ("MATCH",rel,root+" (sidecar)")
-                      except (OSError, ValueError, UnicodeError): continue
-                  for root in roots:
-                      try:
-                          with urllib.request.urlopen(root+rel, timeout=20) as response:
-                              # Seed contains only the fixed 14 small Maven artifacts.
-                              # Bound the independent fetch; no unbounded download.
-                              data=response.read(16*1024*1024+1)
-                          if len(data)>16*1024*1024: continue
-                          if digest(data)!=expected:
-                              return ("MISMATCH",rel,root+" (artifact bytes)")
-                          return ("MATCH",rel,root+" (artifact bytes)")
-                      except (OSError, ValueError, UnicodeError): continue
-                  return ("UNAVAILABLE",rel,"no independently obtained SHA256 or artifact bytes")
-              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                  results=list(pool.map(verify,sorted(maven.items())))
-              report.write_text("\n".join(" ".join(x) for x in results)+"\n")
-              require(not any(x[0]=="MISMATCH" for x in results),"Independent checksum mismatch: seed rejected")
-              if not all(x[0]=="MATCH" for x in results):
-                  with report.open("a") as out: out.write("CACHE_NOT_USED: independent provenance incomplete; ordinary Gradle resolution.\n")
-                  print("Public seed not admitted; ordinary pinned Gradle resolution.")
-              else:
-                  root=temp/"v7-public-ro"
-                  root.mkdir()
-                  tar.extractall(root,filter="data")
-                  for f in root.rglob("*"):
-                      if f.is_file(): f.chmod(0o444)
-                  for d in sorted((p for p in root.rglob("*") if p.is_dir()),key=lambda p:len(p.parts),reverse=True): d.chmod(0o555)
-                  root.chmod(0o555)
-                  with open(os.environ["GITHUB_ENV"],"a") as env: env.write("GRADLE_RO_DEP_CACHE="+str(root)+"\n")
-                  with report.open("a") as out: out.write("CACHE_ADMITTED: 14/14 independent SHA256 matches; read-only seed. Full Android resolution still unproven.\n")
-                  print("Pinned public seed admitted read-only.")
-          PY
-      - name: Check out exact private capture probe
+      - name: Check out exact admitted tools
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: 68e91e600d49f3d28a7af945ed76d724406cb9c7
+          ref: dd7539fb03bb1a3a11d0ca1cd5cf208bf28c96a5
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
-            /docs/research/nde-regression-protection-20261225/point-repair-p07/probe-color-capture.py
+            /tools/point-repair/
+            /evidence/junit/nde_junit_integrity.py
           sparse-checkout-cone-mode: false
-          path: nde-research
-      - name: Check out exact P10 adapter
+          path: nde-tools
+      - name: Check out exact synthetic test sources
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: b519b095717c2402c4b858497734bbdf2ad6cc0c
+          ref: a6cf6124918c3ee62aeb6bd73e2d1f80c034959b
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
+            /docs/research/nde-regression-protection-20261225/point-repair-p08/test_frame_guard.py
+            /docs/research/nde-regression-protection-20261225/point-repair-p09/p09-proof.tar.gz
             /docs/research/nde-regression-protection-20261225/point-repair-p10/p10-proof.tar.gz
+            /docs/research/nde-regression-protection-20261225/point-repair-p11/test_portable_point_guard.py
+            /docs/research/nde-regression-protection-20261225/point-repair-p11/verify_portable_suite_v2.py
+            /docs/research/nde-regression-protection-20261225/point-repair-p11/path-fix/capture_link.py
+            /docs/research/nde-regression-protection-20261225/point-repair-p11/path-fix/test_manifest_path.py
           sparse-checkout-cone-mode: false
-          path: nde-link
-      - name: Check out admitted point guard
-        uses: actions/checkout@v4
+          path: nde-tests
+      - uses: actions/setup-python@v5
         with:
-          repository: obermot/NDE-framework
-          ref: 9b67c32cb7dcfb078bb015d1cfa0c0c6be39a8cb
-          token: ${{ secrets.NDE_SOURCE_TOKEN }}
-          persist-credentials: false
-          fetch-depth: 1
-          sparse-checkout: |
-            /tools/point-repair/point_guard.py
-          sparse-checkout-cone-mode: false
-          path: nde-guard
-      - name: Check out exact private revision
-        uses: actions/checkout@v4
-        with:
-          repository: obermot/nezabudka-for-codex
-          ref: 61efedbb8e08ebe4feea7b505783d2f945e79ef2
-          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
-          persist-credentials: false
-          fetch-depth: 1
-          path: nde-product
-      - name: Prepare isolated toolchain
-        shell: bash
-        working-directory: nde-product
+          python-version: '3.13.5'
+          architecture: x64
+      - name: Install only pinned visual test dependencies
+        shell: pwsh
         run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/v7-reports"
-          (
-            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-            test -n "${JAVA_HOME_17_X64:-}"
-            test -x "$JAVA_HOME_17_X64/bin/java"
-            export JAVA_HOME="$JAVA_HOME_17_X64"
-            export PATH="$JAVA_HOME/bin:$PATH"
-            java -version
-            test -d "$ANDROID_HOME"
-            if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
-              "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
-            fi
-            cd "$RUNNER_TEMP"
-            curl --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
-            curl --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip.sha256 https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256
-            printf '%s  gradle-8.13-bin.zip\n' "$(cat gradle-8.13-bin.zip.sha256)" | sha256sum --check
-            unzip -q gradle-8.13-bin.zip
-            "$RUNNER_TEMP/gradle-8.13/bin/gradle" --version
-          ) >"$RUNNER_TEMP/v7-reports/toolchain.log" 2>&1 || { echo "Toolchain preparation failed; see encrypted report."; exit 1; }
-          echo "GRADLE_USER_HOME=$RUNNER_TEMP/v7-gradle-home" >> "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
-          echo "Toolchain preparation completed."
-      - name: Configure the unchanged pinned KSP implementation
-        id: ksp
-        shell: bash
+          python -m pip install --disable-pip-version-check --only-binary=:all: --index-url https://pypi.org/simple "Pillow==12.3.0" "numpy==2.3.5"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify exact driver bytes and run unchanged modules with synthetic fixtures
+        shell: pwsh
         run: |
-          set -euo pipefail
-          umask 077
-          # Resolve the exact implementation once via Gradle, using original repositories.
-          # No redundant mandatory online POM probe; cache is admitted independently above.
-          cat >"$RUNNER_TEMP/v7-ksp.init.gradle" <<'GRADLE'
-          gradle.beforeSettings { settings ->
-              settings.pluginManagement.resolutionStrategy.eachPlugin {
-                  if (requested.id.id == 'com.google.devtools.ksp' && requested.version == '2.2.20-2.0.3') {
-                      useModule('com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.20-2.0.3')
-                  }
-              }
-          }
-          // Only the two pinned Robolectric SDKs and the demonstrated 429 native test artifact use the official Maven Central mirror.
-          // All other dependency resolution remains unchanged.
-          gradle.settingsEvaluated { settings ->
-              settings.dependencyResolutionManagement.repositories {
-                  exclusiveContent {
-                      forRepository {
-                          maven {
-                              name = 'PinnedRobolectricCentralMirror'
-                              url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
-                          }
-                      }
-                      filter {
-                          includeVersion('org.robolectric', 'android-all-instrumented', '9-robolectric-4913185-2-i7')
-                          includeVersion('org.robolectric', 'android-all-instrumented', '15-robolectric-12650502-i7')
-                          includeVersion('org.robolectric', 'nativeruntime-dist-compat', '1.0.16')
-                      }
-                  }
-              }
-          }
-          // Use the same Gradle-resolved SDK files for app and reminderdata. No separate
-          // Maven downloads from the Robolectric test workers, no runtime dependency changes.
-          gradle.projectsEvaluated {
-              def app = gradle.rootProject.project(':app')
-              def data = gradle.rootProject.project(':reminderdata')
-              data.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
-                  dependsOn(app.tasks.named('prepareRobolectricSdks'))
-                  systemProperty('robolectric.offline', 'true')
-                  systemProperty('robolectric.dependency.dir', app.layout.buildDirectory.dir('robolectric-sdk').get().asFile.absolutePath)
-              }
-          }
-          GRADLE
-          echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Capture only home page 7, two profiles and two themes
-        shell: bash
-        working-directory: nde-product
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/nde-real-reports"
-          probe="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/point-repair-p07/probe-color-capture.py"
-          export P07_GUARD="$GITHUB_WORKSPACE/nde-guard/tools/point-repair/point_guard.py"
-          test "$(git hash-object "$probe")" = "b1cb1f4ed92e223165db52ef83ea7d239f915e6d"
-          test "$(git hash-object "$P07_GUARD")" = "710c3286c908fa31d7486815c46807eac53e81d9"
-          set +e
-          pack="$GITHUB_WORKSPACE/nde-link/docs/research/nde-regression-protection-20261225/point-repair-p10/p10-proof.tar.gz"
-          test "$(git hash-object "$pack")" = "15b5bc0850dbf7a2b1edf0109e225c290726aa8b" || exit 1
-          mkdir -p "$RUNNER_TEMP/p10" || exit 1
-          tar -xzf "$pack" -C "$RUNNER_TEMP/p10" || exit 1
-          test "$(git hash-object "$RUNNER_TEMP/p10/capture_link.py")" = "77953bcc42f0f9c1f30a238dafeee1f7ba41aeef" || exit 1
-          test "$(git hash-object "$RUNNER_TEMP/p10/probe_p10.py")" = "307744d755f6fcbd30c4ca184b8682682c0a15ae" || exit 1
-          cp "$P07_GUARD" "$RUNNER_TEMP/p10/point_guard.py" || exit 1
-          export P07_PROBE="$probe"
-          python3 -B "$RUNNER_TEMP/p10/probe_p10.py" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
-          rc=$?
-          set -e
-          grep -E '^P10_(FROZEN_PLAN_SHA256 [0-9a-f]{64}|RECORDS_SHA256 [0-9a-f]{64}|BUNDLE_SHA256 [0-9a-f]{64}|CAPTURE_8_FRAMES_8_JUNIT_OUTCOMES|ORIGINAL_RESTORED|BLOCKED)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
-          exit "$rc"
-      - name: Independently restore candidate into fresh Git object store
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 -B - <<'PY'
-          import os, json, hashlib, subprocess
-          from pathlib import Path
-          temp=Path(os.environ["RUNNER_TEMP"])
-          out=temp/"nde-real-reports"
-          audit=temp/"p10-restore.git"
-          product=Path(os.environ["GITHUB_WORKSPACE"])/"nde-product"
-          records=json.loads((out/"capture-records.json").read_bytes())
-          b=records["bundle"];base=b["requires_base"];candidate=b["candidate"]
-          def need(ok,msg):
-              if not ok:raise RuntimeError(msg)
-          def run(args):
-              return subprocess.run(args,check=True,capture_output=True,timeout=180).stdout
-          def git(*args):return run(["git","-C",str(audit),*args]).decode().strip()
-          try:
-              need(base==os.environ["SOURCE_SHA"],"BASE")
-              bundle=out/"candidate.bundle"
-              need(hashlib.sha256(bundle.read_bytes()).hexdigest()==b["sha256"],"BUNDLE_DIGEST")
-              run(["git","init","--bare",str(audit)])
-              git("fetch","--depth=1","--no-tags",product.as_uri(),base)
-              need(git("rev-parse","FETCH_HEAD")==base,"FRESH_BASE")
-              absent=subprocess.run(["git","-C",str(audit),"cat-file","-e",candidate],capture_output=True).returncode!=0
-              need(absent,"CANDIDATE_ALREADY_PRESENT")
-              git("bundle","verify",str(bundle))
-              git("fetch","--no-tags",str(bundle),b["ref"])
-              need(git("rev-parse","FETCH_HEAD")==candidate,"RESTORE_SHA")
-              cmd=["python3","-B",str(temp/"p10/point_guard.py"),"--repo",str(audit),"--contract",str(out/"source.json"),"--contract-sha256",hashlib.sha256((out/"source.json").read_bytes()).hexdigest(),"--candidate",candidate]
-              result=json.loads(run(cmd))
-              need(result["state"]=="EXACT_SOURCE_SCOPE" and result["publication_authorized"] is False,"RESTORED_SCOPE")
-              (out/"restored-source.json").write_text(json.dumps({"candidate_initially_absent":absent,"scope":result,"tree":git("rev-parse",candidate+"^{tree}"),"bundle_sha256":b["sha256"]},sort_keys=True))
-              print("P10_INDEPENDENT_GIT_RESTORE_PASS")
-          except Exception as exc:
-              (out/"restore-blocked.txt").write_text(type(exc).__name__+": "+str(exc))
-              print("P10_INDEPENDENT_GIT_RESTORE_BLOCKED")
-              raise SystemExit(1)
-          PY
-      - name: Stop isolated Gradle daemon
-        if: always()
-        shell: bash
-        run: |
-          if test -x "$RUNNER_TEMP/gradle-8.13/bin/gradle"; then
-            "$RUNNER_TEMP/gradle-8.13/bin/gradle" --stop >/dev/null 2>&1 || true
-          fi
-      - name: Verify no APK and original checkout restored
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -d nde-product/.git
-          test "$(git -C nde-product rev-parse HEAD)" = "$SOURCE_SHA"
-          test -z "$(git -C nde-product status --porcelain=v1 --untracked-files=all)"
-          test -z "$(find nde-product -path '*/build/outputs/apk/*' -type f -name '*.apk' -print -quit)"
-          echo "Frozen original tracked checkout; no APK output."
-      - name: Encrypt private evidence
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/nde-real-reports" "$RUNNER_TEMP/v7-reports"
-          cat >"$RUNNER_TEMP/nde-evidence-cert.pem" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
-          BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
-          Fw0yNjEyMjExNTM5NTlaFw0yNzAxMjAxNTM5NTlaMCoxKDAmBgNVBAMMH05lemFi
-          dWRrYSBWNyByZXZpZXcgMjAyNjEyMjEgUjIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
-          jwAwggGKAoIBgQDjZyaiDTeKJNh0HaKyQEJkEJsfTQAQIqVcGMGGv+egStuKEDl6
-          if+YIpv8O/wyx+JAzLC7O/phryF7BtYDsn2N4HjHSIINxli3Z5QTsNgRz5UMuXiQ
-          mMofDkqpow4Vu/VxjlkAukzrQvEMhs/6kngG4gX9qHTzeT1YdCraskzlNH8tU9pW
-          BzviBNz0s/I8uSnH2uGVfeoA0G/ehWxGQkOYtQNknGDVtwo3AUMyrP9QVQJivSmX
-          FSlRo+KpezinuTsb82tNvyW9xPFFsp18+k83sVxG54FjkEwIDsohpjwUZKtSFaLA
-          0XHNem9GJ08PiQD3NBymfcS2CKFBJnBOTDN+oR12jW7HppZrwgXWABlIcl+D0otW
-          AuEc5x5uP79RTWGHgtyohy3Fppy74IoH5exlcvpDBXcgwYF7g4QwQlUgXenmnfHF
-          ZB9svEE2Qn9BydOi65+sDRXQrz4qOjhjk0W04j49WRnfP6kK65t0DCq+gr9lp96E
-          xmI6jefzgfqSz4cCAwEAAaNTMFEwHQYDVR0OBBYEFINoEIqtSXzD4PuuitItCIkH
-          A1NkMB8GA1UdIwQYMBaAFINoEIqtSXzD4PuuitItCIkHA1NkMA8GA1UdEwEB/wQF
-          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHXZLNhmBHMeiCtQHKrkC9qq4eKWC8G0
-          jEjy939eZlkbEwFkV623Z2eo18Af9jrLWJyI1j4uU0+SN5/86dRidMRS7O8HGcBE
-          uis7dhHSBlbyqnZScAeZgfjsFUlo0XFhwecgEQPy/+GuA1EMrbGRFP9X3IFXZ4u8
-          NrsApTp9JpKs4HNYCnfSwBc77Tu89pElymSRM7RhfIgxNAS+f/gMXghvd5wUMmWr
-          hvMDM8aZai/3HBzjAxKaw/qzKYTe+vAvG1I/Ww5VZoUQzIwc98MUNT6VO/lB2sx4
-          hFQezEQrp/QdJ/e4DCRGMIoP7pvCRat3Xc/lVcAqYZ5ZsetPMDyrGDmYPAIUn+eF
-          gG7JP6Z4JTFgqTvXa6bxeFRts+JPOKQiR6+bg73QQHPDt3onavy4O5evZ8CgD6+l
-          epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
-          yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
-          -----END CERTIFICATE-----
-          CERT
-          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/nde-private.tar.gz" nde-real-reports v7-reports
-          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/nde-private.tar.gz" -outform DER -out "$RUNNER_TEMP/nde-private.cms" "$RUNNER_TEMP/nde-evidence-cert.pem"
-          test -s "$RUNNER_TEMP/nde-private.cms"
-          rm -f "$RUNNER_TEMP/nde-private.tar.gz"
-      - name: Upload encrypted evidence only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nde-p10-linked-capture-encrypted-evidence
-          path: ${{ runner.temp }}/nde-private.cms
-          retention-days: 7
-          if-no-files-found: error
+          git --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PYTHONUTF8 = '1'
+          @'
+          import hashlib, os, pathlib, subprocess, sys
+          repo=pathlib.Path(os.environ['GITHUB_WORKSPACE'])/'nde-tests'
+          path='docs/research/nde-regression-protection-20261225/point-repair-p11/verify_portable_suite_v2.py'
+          sha='a73642f4896ab9580d0506b8b8de6ca392931ffd'
+          commit='a6cf6124918c3ee62aeb6bd73e2d1f80c034959b'
+          def git(*args):
+              return subprocess.check_output(['git','--no-replace-objects','-C',str(repo),*args])
+          assert git('rev-parse','HEAD').decode().strip()==commit
+          assert git('rev-parse',commit+':'+path).decode().strip()==sha
+          raw=git('cat-file','blob',sha)
+          assert hashlib.sha1(f'blob {len(raw)}\0'.encode('ascii')+raw).hexdigest()==sha
+          script=pathlib.Path(os.environ['RUNNER_TEMP'])/'verify_portable_suite_v2.py'
+          script.write_bytes(raw)
+          sys.exit(subprocess.run([sys.executable,'-B',str(script),'--main',str(repo.parent/'nde-tools'),'--research',str(repo),'--research-sha',commit]).returncode)
+          '@ | python -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
