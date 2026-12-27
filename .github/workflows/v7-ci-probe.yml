@@ -1,22 +1,22 @@
-name: Pre-distribution protected captures and license inventory - NO APK
+name: Owner-authorized 0.1.36 signed test APK
 on:
   push:
     branches:
-      - assistant/pre-apk036-distribution-20261227
+      - assistant/release-036-signed-test-apk-20261227
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: pre-apk036-combined-regression-20261227
+  group: release-036-signed-test-apk-20261227
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 677c7ff7fa758ef3fb884f471d9caefa434d2788
+      SOURCE_SHA: f79cc1c59e866178eb5c0778c84b24e34b3f88f9
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 677c7ff7fa758ef3fb884f471d9caefa434d2788
+          ref: f79cc1c59e866178eb5c0778c84b24e34b3f88f9
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -250,206 +250,194 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Read-only actual dependency inventory and prior signer continuity
-        id: preflight
+      - name: Verify frozen tested source and admit exact current license composition
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
-        continue-on-error: true
+        id: prepackage
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           reports="$RUNNER_TEMP/v7-reports"
+          mkdir -p "$reports/package"
           gradle --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$reports/license-inventory.log" 2>&1
-          keytool -list -v -keystore app/alpha-debug.keystore -storepass android -alias androiddebugkey >"$reports/signer-certificate.txt" 2>&1
-          PYTHONPATH=ci python3 - <<'PY'
-          import json,os,re,hashlib,subprocess
+          (
+            PYTHONPATH=ci python3 - <<'PY'
+          import copy,json,os,hashlib,subprocess
           from pathlib import Path
           import assistant_release_gate as gate
+          from v7_verify_test_apk_031 import inspect,PREVIOUS,PREVIOUS_PROOF
           from v7_license_refresh import scoped_paths,git_blob
-          root=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
-          plan=json.loads(Path('docs/pre-apk036-distribution-20261227/SOURCE_SCOPE.json').read_text())
-          assert scoped_paths()==plan['current_tree']
-          assert git_blob(Path('THIRD_PARTY_LOCK.json'))==plan['prior_lock_blob']
+          root=Path.cwd()
+          plan=json.loads(Path('docs/releases/0.1.36/PLAN.json').read_text())
+          assert plan['status']=='OWNER_AUTHORIZED_SINGLE_TEST_APK_CONDITIONAL_ON_NZ_LIC_001'
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['SOURCE_SHA']
+          assert git_blob(Path('docs/releases/0.1.36/PLAN.json'))=='5c4e109c99c279dd3c54d08d9a348e1479bca7d0'
+          assert scoped_paths()==plan['current_tree'] and len(plan['current_tree'])==499
+          assert all(git_blob(Path(p))==digest for p,digest in plan['test_tree'].items())
+          actual_test_paths={str(p) for m in ('app','diagnostics','reminderdata') for s in ('test','androidTest') for p in (Path(m)/'src'/s).rglob('*') if p.is_file()}
+          assert actual_test_paths==set(plan['test_tree'])
           assert git_blob(Path('app/alpha-debug.keystore'))==plan['signer_keystore_blob']
-          lock=json.loads(Path('THIRD_PARTY_LOCK.json').read_text())
-          inv=json.loads((root/'runtime.json').read_text())
-          expected={x['coordinate']:x['sha256'] for x in lock['components']}
-          actual={x['coordinate']:x['sha256'] for x in inv}
-          assert len(expected)==len(actual)==len(inv)==65 and actual==expected
-          assert len(lock['resources'])==187 and len(lock['models'])==3
-          cert=re.search(r'SHA256:\s*([0-9A-F:]+)',(root/'signer-certificate.txt').read_text())
-          assert cert and cert[1].replace(':','').lower()==plan['version']['certificate']
-          fp=gate.composition(Path.cwd(),inv)
-          issues=gate.validate(lock,inv,fp,Path.cwd())
-          stale=['Missing/stale approval for actual code/resources/ASR descriptors/runtime binaries']
-          proof={'source':os.environ['SOURCE_SHA'],'scope_count':len(plan['current_tree']),'runtime_count':len(inv),'resources':len(lock['resources']),'models':len(lock['models']),'certificate_sha256':plan['version']['certificate'],'composition_sha256':fp,'old_lock_issues':issues,'state':'EXPECTED_STALE_ONLY_NOT_ADMITTED' if issues==stale else 'BLOCKED_UNEXPECTED_ISSUES','apk_created':False}
-          (root/'distribution-preflight.json').write_text(json.dumps(proof,indent=2)+'\n')
-          print('Runtime pins and signer:',len(inv),'matched; old lock:',proof['state'])
-          assert issues==stale
+          lockpath=Path('THIRD_PARTY_LOCK.json')
+          assert git_blob(lockpath)==plan['previous_lock_git_blob']
+          old=json.loads(lockpath.read_text())
+          assert old['composition_sha256']==plan['expected_previous_composition']
+          assert old['source_review']['reviewed_source_sha']==plan['previous_review']
+          assert plan['resource_changes']==plan['source_adaptations_changed']==[]
+          previous,current=plan['previous_tree'],plan['current_tree']
+          assert len(previous)==493 and len(current)==499 and set(previous)<=set(current)
+          changed={p for p in set(previous)|set(current) if previous.get(p)!=current.get(p)}
+          rows={r['path']:r for r in plan['changes']}
+          assert len(rows)==len(plan['changes'])==len(changed)==38 and set(rows)==changed
+          assert set(current)-set(previous)==set(plan['new_first_party_paths']) and len(plan['new_first_party_paths'])==6
+          for p,r in rows.items():
+              assert r['old_git_blob']==previous.get(p) and r['new_git_blob']==current[p]
+              assert p=='app/build.gradle.kts' or (p.startswith(('app/src/main/java/com/nezabudka/','diagnostics/src/main/java/com/nezabudka/')) and p.endswith('.kt'))
+          reports=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
+          out=reports/'package'
+          inv=json.loads((reports/'runtime.json').read_text())
+          expected={r['coordinate']:r['sha256'] for r in old['components']}
+          actual={r['coordinate']:r['sha256'] for r in inv}
+          assert len(expected)==len(actual)==len(inv)==len(old['components'])==65 and actual==expected
+          assert len(old['resources'])==187 and len(old['models'])==3
+          fp=gate.composition(root,inv)
+          assert fp==plan['expected_current_composition']
+          issues=gate.validate(old,inv,fp,root)
+          assert issues==['Missing/stale approval for actual code/resources/ASR descriptors/runtime binaries'],repr(issues)
+          receipt=Path(plan['latestReceipt']['path'])
+          assert git_blob(receipt)==plan['latestReceipt']['git_blob']
+          assert hashlib.sha256(receipt.read_bytes()).hexdigest()==plan['latestReceipt']['sha256']
+          latest=json.loads(receipt.read_text())
+          bt=Path(os.environ['ANDROID_HOME'],'build-tools','36.0.0')
+          previous_apk=inspect(PREVIOUS,bt,out,'previous')
+          original=json.loads(PREVIOUS_PROOF.read_text())
+          assert all(previous_apk[k]==original[k] for k in ('package','version_code','version_name','certificate_sha256','bytes','sha256'))
+          assert latest['signature_verify']==latest['crc']=='PASS'
+          assert latest['sha256']==plan['latestReceipt']['apk_sha256']
+          assert latest['package']==previous_apk['package']==plan['version']['applicationId']
+          assert latest['certificate_sha256']==previous_apk['certificate_sha256']==plan['version']['certificate']
+          assert latest['version_code']==135 and latest['version_name']=='0.1.35' and previous_apk['version_code']<=135
+          (out/'previous-apk-proof.json').write_text(json.dumps(previous_apk,indent=2)+'\n')
+          (out/'latest-delivered-receipt.json').write_text(json.dumps(latest,indent=2)+'\n')
+          candidate=copy.deepcopy(old)
+          candidate['source_review'].update(status='PASS',basis=plan['review'],reviewed_source_sha=plan['candidate_source'],prior_review_sha=plan['previous_review'],delta_manifest='docs/releases/0.1.36/PLAN.json')
+          candidate['reviewer']='ChatGPT — exact first-party engineering provenance review; not independent legal opinion'
+          candidate['composition_sha256']=fp
+          candidate['reason']='Actual 65 runtime binaries, 187 resources, 3 model descriptors and existing adaptations/notices unchanged; exact 38 first-party engineering deltas including six new Kotlin paths and version-only metadata. Mandatory whole APK verification still required.'
+          for key in old:
+              if key not in ('source_review','reviewer','composition_sha256','reason'):
+                  assert candidate[key]==old[key]
+          remaining=gate.validate(candidate,inv,fp,root)
+          assert not remaining,repr(remaining)
+          (out/'THIRD_PARTY_LOCK.candidate.json').write_text(json.dumps(candidate,ensure_ascii=False,indent=2)+'\n')
+          (out/'license-refresh-proof.json').write_text(json.dumps({'status':'PREPACKAGE_PASS_CANDIDATE','source':os.environ['SOURCE_SHA'],'composition_sha256':fp,'old_lock_issues':issues,'candidate_issues':remaining,'runtime_components':65,'resources':187,'models':3,'apk_created':False},indent=2)+'\n')
+          notices={}
+          records=candidate['components']+candidate['models']+candidate.get('source_adaptations',[])+[r for r in candidate['resources'] if r.get('origin')=='third-party-font']
+          for r in records:
+              for n in r.get('license_files',[]):
+                  assert n['path'] not in notices or notices[n['path']]==n['sha256']
+                  notices[n['path']]=n['sha256']
+          assert len(notices)==85
+          parts=[b'Nezabudka 0.1.36 - original third-party licenses and notices\n']
+          for p,sha in sorted(notices.items()):
+              raw=Path(p).read_bytes()
+              assert hashlib.sha256(raw).hexdigest()==sha
+              parts.extend([('\n\n===== '+p+' | SHA-256 '+sha+' =====\n').encode(),raw,b'\n'])
+          (out/'Nezabudka-0.1.36-licenses.txt').write_bytes(b''.join(parts))
+          (out/'notice-inventory.json').write_text(json.dumps(notices,indent=2)+'\n')
           PY
-      - name: Capture 28 predeclared protected reference frames in both themes
-        id: capture
-        if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
-        continue-on-error: true
+            test -z "$(git diff --name-only HEAD -- .)"
+            cp "$reports/package/THIRD_PARTY_LOCK.candidate.json" THIRD_PARTY_LOCK.json
+            python3 ci/assistant_release_gate.py "$reports/runtime.json" --build-id "0.1.36-prepackage" --report "$reports/license-prepackage.md"
+          ) >"$reports/package-preconditions.log" 2>&1 || { echo "Exact source/license/signer preconditions blocked; no APK."; exit 1; }
+          cmp THIRD_PARTY_LOCK.json "$reports/package/THIRD_PARTY_LOCK.candidate.json"
+          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
+          test -z "$(find . -path '*/build/outputs/apk/*' -type f -name '*.apk' -print -quit)"
+          echo "Prepackage admission passed. Exact prior 1855/1855 evidence reused; no repeat tests."
+      - name: Assemble one owner-authorized test APK
+        id: assemble
+        if: steps.prepackage.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           reports="$RUNNER_TEMP/v7-reports"
-          for theme in light dark; do
-            mkdir -p "$reports/visual-captures/$theme"
-            NEZ_UI_THEME="$theme" NEZ_UI_LANGUAGE=ru NEZ_V7_PAGES=1,2,3,4,5,6,8,13,21,22,64,65,75,76 NEZ_V7_CAPTURE_DIR="$reports/visual-captures/$theme" gradle --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest -PpdfVisualMode=record --tests com.nezabudka.testharness.FinalPdf87GoldenTest.referenceCandidates >"$reports/capture-$theme.log" 2>&1
-            cp -a app/build/test-results/testDebugUnitTest "$reports/capture-junit-$theme"
-          done
-          "$RUNNER_TEMP/v7-py/bin/python" - <<'PY'
-          import os,sys,json,hashlib
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          cmp THIRD_PARTY_LOCK.json "$reports/package/THIRD_PARTY_LOCK.candidate.json"
+          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:assembleDebug >"$reports/assemble.log" 2>&1 || { echo "Assembly blocked; encrypted details retained."; exit 1; }
+          cp LICENSE_GATE_RESULT.md "$reports/license-gradle-prebuild.md"
+          git diff --quiet HEAD -- . ':!LICENSE_GATE_RESULT.md' ':!THIRD_PARTY_LOCK.json'
+          git restore --source=HEAD -- LICENSE_GATE_RESULT.md
+          cmp THIRD_PARTY_LOCK.json "$reports/package/THIRD_PARTY_LOCK.candidate.json"
+          echo "Single assembly completed; independent verification follows."
+      - name: Verify actual APK signature, compatibility, resources and notices
+        id: verify_apk
+        if: steps.assemble.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          reports="$RUNNER_TEMP/v7-reports"
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          (
+            PYTHONPATH=ci python3 - <<'PY'
+          import json,os,hashlib,zipfile,subprocess
           from pathlib import Path
-          from PIL import Image
-          sys.path.insert(0,'ci')
-          from nde_junit_integrity import read_suite
-          root=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
-          contract=json.loads(Path('docs/pre-apk036-distribution-20261227/VISUAL_CONTRACT.json').read_text())
-          cases={}
-          for theme in ('light','dark'):
-              seen=set()
-              for p in (root/('capture-junit-'+theme)).glob('TEST-*.xml'):
-                  _,counts=read_suite(p,seen)
-                  assert counts==dict(tests=1,failures=0,errors=0,skipped=0)
-              assert seen=={('com.nezabudka.testharness.FinalPdf87GoldenTest','referenceCandidates')}
-              expected={f'page-{p:02d}-reference.png' for p in contract['pages']}
-              assert {x.name for x in (root/'visual-captures'/theme).glob('*.png')}==expected
-              for page in contract['pages']:
-                  case=f'{theme}-{page:02d}'
-                  p=root/'visual-captures'/theme/f'page-{page:02d}-reference.png'
-                  digest=hashlib.sha256(p.read_bytes()).hexdigest()
-                  with Image.open(p) as im:
-                      assert im.size==tuple(contract['cases'][case]['size']) and im.mode in ('RGB','RGBA') and not im.info
-                  cases[case]={'sha256':digest,'bytes_match':digest==contract['baseline_frames'][case]['sha256']}
-          result={'source':os.environ['SOURCE_SHA'],'cases':cases,'count':len(cases),'byte_identical':sum(c['bytes_match'] for c in cases.values()),'status':'CAPTURE_COMPLETE_DECODED_REVIEW_PENDING'}
-          (root/'protected-capture-inventory.json').write_text(json.dumps(result,indent=2)+'\n')
-          assert len(cases)==28
-          print('28 protected captures; exact PNG byte matches:',result['byte_identical'],'; decoded review separately required.')
+          import assistant_release_gate as gate
+          from v7_verify_test_apk_031 import inspect
+          from v7_license_refresh import scoped_paths,git_blob
+          root=Path(".").resolve()
+          plan=json.loads(Path("docs/releases/0.1.36/PLAN.json").read_text())
+          reports=Path(os.environ["RUNNER_TEMP"],"v7-reports")
+          out=reports/"package"
+          apk=Path("app/build/outputs/apk/debug/app-debug.apk")
+          lockpath=Path("THIRD_PARTY_LOCK.json")
+          lock=json.loads(lockpath.read_text())
+          inv=json.loads(Path("build/assistant-gate/runtime.json").read_text())
+          before=json.loads((reports/"runtime.json").read_text())
+          def pins(rows):return sorted((r["coordinate"],r["sha256"]) for r in rows)
+          assert pins(inv)==pins(before) and len(inv)==65
+          assert scoped_paths()==plan["current_tree"]
+          assert lockpath.read_bytes()==(out/"THIRD_PARTY_LOCK.candidate.json").read_bytes()
+          fp=gate.composition(root,inv)
+          assert lock["source_review"]["reviewed_source_sha"]==plan["candidate_source"]
+          assert not (gate.validate(lock,inv,fp,root)+gate.validate_apk(lock,apk,root))
+          actual=inspect(apk,Path(os.environ["ANDROID_HOME"],"build-tools","36.0.0"),out,"candidate")
+          latest=json.loads((out/"latest-delivered-receipt.json").read_text())
+          assert actual["package"]==latest["package"]==plan["version"]["applicationId"]
+          assert actual["certificate_sha256"]==latest["certificate_sha256"]==plan["version"]["certificate"]
+          assert actual["version_code"]==136>latest["version_code"] and actual["version_name"]=="0.1.36"
+          assert actual["sha256"]!=latest["sha256"] and actual["bytes"]<=150_000_000
+          notices=json.loads((out/"notice-inventory.json").read_text())
+          with zipfile.ZipFile(apk) as z:
+              for path,sha in notices.items():
+                  prefix="app/src/main/"
+                  assert path.startswith(prefix)
+                  assert hashlib.sha256(z.read(path[len(prefix):])).hexdigest()==sha
+          actual.update(source_checkout=os.environ["SOURCE_SHA"],reviewed_source=plan["candidate_source"],composition_sha256=fp,lock_blob=git_blob(lockpath),lock_sha256=gate.digest(lockpath),license_whole_apk="PASS",static_update_compatibility="PASS",previous_sha256=latest["sha256"],original_notices=len(notices),physical_install_update="NOT_RUN",physical_microphone_and_speaker="NOT_RUN",full_visual_owner_acceptance=False,test_apk=True,regression_run=plan["regression"]["run"],packaging_run=os.environ["GITHUB_RUN_ID"],regression=plan["regression"])
+          (out/"APK.json").write_text(json.dumps(actual,indent=2)+"\n")
           PY
-          cat >"$reports/nde-frame_guard.py" <<'NDE_FRAME_GUARD_PINNED'
-          #!/usr/bin/env python3
-          """Read-only bounded decoded-PNG comparison using Pillow and NumPy."""
-          import argparse, hashlib, io, json, re, sys
-          from pathlib import Path, PurePosixPath
-          import numpy as np
-          from PIL import Image
-          
-          MAX_BYTES = 32 * 1024 * 1024
-          MAX_PIXELS = 10_000_000
-          class Unknown(ValueError): pass
-          
-          def need(condition, reason):
-              if not condition: raise Unknown(reason)
-          
-          def unique(pairs):
-              obj = {}
-              for k, v in pairs:
-                  need(k not in obj, 'DUPLICATE_KEY'); obj[k] = v
-              return obj
-          
-          def pinned(path, digest, limit=MAX_BYTES):
-              need(type(digest) is str and re.fullmatch(r'[0-9a-f]{64}', digest), 'DIGEST_FORMAT')
-              with path.open('rb') as f: data = f.read(limit + 1)
-              need(len(data) <= limit, 'SIZE_LIMIT')
-              need(hashlib.sha256(data).hexdigest() == digest, 'DIGEST_MISMATCH')
-              return data
-          
-          def document(path, digest):
-              return json.loads(pinned(path, digest, 1_048_576), object_pairs_hook=unique)
-          
-          def keys(obj, expected):
-              need(type(obj) is dict and set(obj) == set(expected), 'SCHEMA')
-          
-          def ints(seq, count, low, high):
-              need(type(seq) is list and len(seq) == count and all(type(x) is int and low <= x <= high for x in seq), 'INTEGER_RANGE')
-              return seq
-          
-          def read_frame(root, item, size):
-              keys(item, ('path', 'sha256'))
-              name = item['path']; need(type(name) is str and name and '\\' not in name, 'PATH')
-              rel = PurePosixPath(name); need(not rel.is_absolute() and '..' not in rel.parts, 'PATH')
-              path = (root / rel).resolve(); need(path.is_relative_to(root) and path.is_file(), 'PATH')
-              raw = pinned(path, item['sha256'])
-              with Image.open(io.BytesIO(raw)) as im:
-                  need(im.format == 'PNG' and im.size == tuple(size) and getattr(im, 'n_frames', 1) == 1, 'FRAME_FORMAT_OR_SIZE')
-                  # Only the measured RGB/RGBA decoded-sample route is admitted. Reject
-                  # profile/gamma/other metadata rather than silently reinterpret color.
-                  need(im.mode in ('RGB','RGBA') and not im.info, 'UNSUPPORTED_IMAGE_METADATA_OR_MODE')
-                  return np.array(im.convert('RGBA'))
-          
-          def compare(root, spec, evidence):
-              keys(spec, ('size', 'roi', 'transition')); keys(evidence, ('before','after'))
-              w,h = ints(spec['size'],2,1,MAX_PIXELS); need(w*h <= MAX_PIXELS, 'PIXEL_LIMIT')
-              roi, transition = spec['roi'], spec['transition']
-              if roi is None: need(transition is None, 'UNCHANGED_CONTRACT')
-              else:
-                  x0,y0,x1,y1 = ints(roi,4,0,MAX_PIXELS)
-                  need(x0<x1<=w and y0<y1<=h, 'ROI_BOUNDS')
-                  keys(transition,('old','new'))
-                  old=ints(transition['old'],4,0,255); new=ints(transition['new'],4,0,255)
-                  need(old != new and old[3] == new[3] == 255, 'OPAQUE_COLOR_CONTRACT')
-              a,b = (read_frame(root,evidence[k],(w,h)) for k in ('before','after'))
-              delta = np.any(a != b,axis=2); total=int(delta.sum())
-              inside=hits=0
-              if roi is not None:
-                  region=np.s_[y0:y1,x0:x1]; inside=int(delta[region].sum())
-                  hits=int((np.all(a[region]==old,axis=2)&np.all(b[region]==new,axis=2)).sum())
-              outside=total-inside
-              ok=outside==0 and (hits>0 if roi is not None else total==0)
-              return dict(state='OBSERVED_FRAME_SCOPE' if ok else 'FRAME_MISMATCH', changed=total,
-                          inside=inside,outside=outside,exact_transition=hits)
-          
-          def inspect(root, contract, evidence):
-              keys(contract,('cases',)); keys(evidence,('cases',))
-              specs,actual=contract['cases'],evidence['cases']
-              need(type(specs) is dict and type(actual) is dict and 1<=len(specs)<=32 and set(specs)==set(actual), 'CASE_INVENTORY')
-              need(all(re.fullmatch(r'[A-Za-z0-9_-]{1,64}',s) for s in specs), 'CASE_NAME')
-              results={}
-              for name in sorted(specs):
-                  try: results[name]=compare(root,specs[name],actual[name])
-                  except (ValueError,OSError,TypeError,Image.DecompressionBombError) as e:
-                      results[name]={'state':'UNKNOWN','reason':str(e) if isinstance(e,Unknown) else type(e).__name__}
-              states={r['state'] for r in results.values()}
-              state='FRAME_MISMATCH' if 'FRAME_MISMATCH' in states else ('UNKNOWN' if 'UNKNOWN' in states else 'OBSERVED_FRAME_SCOPE')
-              return dict(state=state,cases=results)
-          
-          def main():
-              p=argparse.ArgumentParser(description=__doc__)
-              for name in ('root','contract','evidence'): p.add_argument('--'+name,type=Path,required=True)
-              for name in ('contract','evidence'): p.add_argument('--'+name+'-sha256',required=True)
-              a=p.parse_args()
-              try: r=inspect(a.root.resolve(),document(a.contract,a.contract_sha256),document(a.evidence,a.evidence_sha256))
-              except (ValueError,OSError,TypeError) as e: r={'state':'UNKNOWN','reason':str(e) if isinstance(e,Unknown) else type(e).__name__}
-              r.update(contract_sha256=a.contract_sha256,evidence_sha256=a.evidence_sha256,behavior_verified=False,test_skip_authorized=False,publication_authorized=False)
-              print(json.dumps(r,sort_keys=True)); return {'OBSERVED_FRAME_SCOPE':0,'FRAME_MISMATCH':2,'UNKNOWN':3}[r['state']]
-          
-          if __name__=='__main__': sys.exit(main())
-          NDE_FRAME_GUARD_PINNED
-          test "$(git hash-object "$reports/nde-frame_guard.py")" = "d921fe679289179e57907bbdd12bf7c0d78ebf34"
-      - name: Verify frozen checkout and no APK
+            python3 ci/assistant_release_gate.py build/assistant-gate/runtime.json --apk "$apk" --build-id "0.1.36-postpackage" --report "$reports/license-postpackage.md"
+          ) >"$reports/package-verify.log" 2>&1 || { echo "Whole APK verification failed; no APK delivery."; exit 1; }
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$reports/source-fingerprint-after-package.txt"
+          cmp "$reports/source-fingerprint.txt" "$reports/source-fingerprint-after-package.txt"
+          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
+          cmp THIRD_PARTY_LOCK.json "$reports/package/THIRD_PARTY_LOCK.candidate.json"
+          cp "$apk" "$reports/Nezabudka-0.1.36-test.apk"
+          echo "Verified signed test APK retained in encrypted report only."
+      - name: Require every release gate before marking success
         if: always()
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt" 2>"$RUNNER_TEMP/v7-reports/source-fingerprint-after.log"
-          cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          git diff --quiet HEAD -- .
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build" ]; then
-              test -z "$(find "$module/build" -type f -name '*.apk' -print -quit)"
-            fi
-          done
-          echo "Frozen source verified; no APK generated."
           test "${{ steps.integrity.outcome }}" = success
           test "${{ steps.derived.outcome }}" = success
-          test "${{ steps.preflight.outcome }}" = success
-          test "${{ steps.capture.outcome }}" = success
+          test "${{ steps.prepackage.outcome }}" = success
+          test "${{ steps.assemble.outcome }}" = success
+          test "${{ steps.verify_apk.outcome }}" = success
+          test -s "$RUNNER_TEMP/v7-reports/Nezabudka-0.1.36-test.apk"
+          echo "Exact signed test APK verified; physical recipient acceptance not run."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -493,7 +481,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pre-apk036-distribution-encrypted-no-apk
+          name: release036-encrypted-signed-test-apk
           path: ${{ runner.temp }}/v7-report.cms
           compression-level: 0
           retention-days: 3
