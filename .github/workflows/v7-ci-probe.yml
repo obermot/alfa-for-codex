@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 35dc098fe71d6a7e61468d2fa2f86be06e86a047
+      SOURCE_SHA: 49b8c2d65a1a5dd43f24b2823284a8efdd4b18c3
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 35dc098fe71d6a7e61468d2fa2f86be06e86a047
+          ref: 49b8c2d65a1a5dd43f24b2823284a8efdd4b18c3
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -250,7 +250,7 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Scoped single-screen UI and Downloads tests
+      - name: Verify two owner-retired expectations without product changes
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
@@ -259,7 +259,7 @@ jobs:
           set -euo pipefail
           umask 077
           set +e
-          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests com.nezabudka.testharness.FinalDiagnosticV7UiTest --tests com.nezabudka.testharness.FinalDiagnosticScreensTest --tests com.nezabudka.testharness.FinalDiagnosticPlacementReviewTest --tests com.nezabudka.testharness.FinalDiagnosticSingleScreenTest --tests com.nezabudka.testharness.FinalTechnicalReportTransferTest --tests com.nezabudka.testharness.FinalInstructionV7UiTest --tests com.nezabudka.testharness.FinalIntegratedShellContractTest >"$RUNNER_TEMP/v7-reports/scoped.log" 2>&1
+          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests com.nezabudka.testharness.FinalPdfBaselineIntegrityTest --tests com.nezabudka.testharness.FinalUiLanguageComposeTest >"$RUNNER_TEMP/v7-reports/scoped.log" 2>&1
           status=$?
           set -e
           printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/gradle-exit.txt"
@@ -276,75 +276,11 @@ jobs:
           seen=set()
           for p in sorted((root/'full-app').glob('TEST-*.xml')):read_suite(p,seen)
           actual=(len(seen),identity_digest(seen))
-          expected=(55, '92fad2434c39e7d12fb5223c62a70eef4ea19dac717cc3bd209b2fca45265bb6')
+          expected=(9, 'c0e8ee4003634cbab8d803bf5e3e6baecf13b43738d75b3c0760dd80d8d23424')
           print('Scoped count/digest:',actual,'MATCH' if actual==expected else 'MISMATCH')
           assert actual==expected
           assert (root/'gradle-exit.txt').read_text().strip()=='0'
           PYTEST
-      - name: Capture36 diagnostic states across themes languages and windows
-        id: capture
-        if: always() && steps.regression.outcome == 'success'
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          for theme in light dark; do
-            for language in ru uk en; do
-              mkdir -p "$RUNNER_TEMP/v7-reports/captures/$theme/$language"
-              NEZ_UI_THEME="$theme" NEZ_UI_LANGUAGE="$language" NEZ_V7_PAGES=64,65 NEZ_V7_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/captures/$theme/$language" gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" -PpdfVisualMode=record :app:testDebugUnitTest --tests com.nezabudka.testharness.FinalPdf87GoldenTest.referenceCandidates --tests com.nezabudka.testharness.FinalPdf87GoldenTest.ownerCandidates --tests com.nezabudka.testharness.FinalPdf87GoldenTest.shortCandidates >"$RUNNER_TEMP/v7-reports/capture-$theme-$language.log" 2>&1
-              cp -a app/build/test-results/testDebugUnitTest "$RUNNER_TEMP/v7-reports/capture-tests-$theme-$language"
-            done
-          done
-          python3 - <<'PYCAPTURE'
-          import os
-          from pathlib import Path
-          root=Path(os.environ['RUNNER_TEMP'])/'v7-reports/captures'
-          expected={f'{t}/{l}/page-{p}-{profile}.png' for t in ['light','dark'] for l in ['ru','uk','en'] for p in [64,65] for profile in ['reference','owner','short']}
-          assert {p.relative_to(root).as_posix() for p in root.rglob('*.png')}==expected
-          print('Native diagnostic frames/metrics:36. Direct PDF review remains separate, no owner acceptance claimed.')
-          PYCAPTURE
-      - name: Verify direct PDF gate and run full functional regression
-        id: full
-        if: steps.regression.outcome == 'success' && steps.capture.outcome == 'success'
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          set +e
-          (
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_reference_check.py' &&
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_direct_gate_entry.py' &&
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_pdf_review.py'
-          ) >"$RUNNER_TEMP/v7-reports/direct-gate-unit.log" 2>&1
-          python_status=$?
-          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest :app:lintDebug >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          status=$?
-          set -e
-          printf '%s\n' "$python_status" >"$RUNNER_TEMP/v7-reports/direct-gate-unit-exit.txt"
-          printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/gradle-exit.txt"
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              mkdir -p "$RUNNER_TEMP/v7-reports/full-$module"
-              cp -a "$module/build/test-results/testDebugUnitTest/." "$RUNNER_TEMP/v7-reports/full-$module/"
-            fi
-          done
-          if [ -d app/build/reports ]; then
-            find app/build/reports -maxdepth 1 -type f -name 'lint-results*' -exec cp '{}' "$RUNNER_TEMP/v7-reports/" ';'
-          fi
-          echo "Direct PDF gate unit exit: $python_status"
-          set +e
-          if python3 docs/diagnostic-single-screen-20261226/verify_inventory.py "$RUNNER_TEMP/v7-reports" "$RUNNER_TEMP/v7-reports/expected-safety-inventory.json"; then
-            python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$status" --expected-inventory "$RUNNER_TEMP/v7-reports/expected-safety-inventory.json"
-            regression_status=$?
-          else
-            regression_status=1
-          fi
-          set -e
-          test "$python_status" = 0
-          test "$regression_status" = 0
-          echo "Full functional regression completed; separate visual acceptance NOT_RUN."
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
@@ -363,9 +299,15 @@ jobs:
           echo "Frozen source verified; no APK generated."
           test "${{ steps.integrity.outcome }}" = success
           test "${{ steps.derived.outcome }}" = success
+          python3 - <<'PYPRESERVE'
+          import subprocess,hashlib
+          scope=['app/src/main', 'diagnostics/src/main', 'reminderdata/src/main', 'app/build.gradle.kts', 'diagnostics/build.gradle.kts', 'reminderdata/build.gradle.kts', 'build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'gradle']
+          raw=subprocess.check_output(['git','ls-tree','-r','-z','HEAD','--',*scope])
+          digest=hashlib.sha256(raw).hexdigest()
+          assert digest=='5c092bee0553ae8a704aeddd0e2fea517888a0b1c8ffa6b8b2630e5e841bc3b0','Production inputs changed after full1834 run'
+          print('Full-run product/input tree identity: MATCH',digest)
+          PYPRESERVE
           test "${{ steps.regression.outcome }}" = success
-          test "${{ steps.capture.outcome }}" = success
-          test "${{ steps.full.outcome }}" = success
       - name: Encrypt detailed logs
         if: always()
         shell: bash
