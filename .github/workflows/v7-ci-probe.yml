@@ -1,22 +1,22 @@
-name: Six UI fixes - targeted and protected regression - NO APK
+name: Two approved memo failure repairs - baseline and candidate - NO APK
 on:
   push:
     branches:
-      - assistant/feedback-035-ui-calendar-check-20261227
+      - assistant/pre-apk036-media-faults-20261227
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: feedback-035-ui-calendar-20261227
+  group: pre-apk036-media-faults-20261227
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: fa3df7631ba04d89af782a0a63371051595e1dc8
+      SOURCE_SHA: 847222fd39e77b08a87bb2c7144805c5f9674d48
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -129,11 +129,35 @@ jobs:
                   with report.open("a") as out: out.write("CACHE_ADMITTED: 14/14 independent SHA256 matches; read-only seed. Full Android resolution still unproven.\n")
                   print("Pinned public seed admitted read-only.")
           PY
+      - name: Check out exact baseline for negative controls
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/nezabudka-for-codex
+          ref: 8c921d339fc940f1554e6a9c36eb93c68408e0a6
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: nde-baseline
+      - name: Preserve only three exact baseline product files
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/nde-baseline"
+          test "$(git -C nde-baseline rev-parse HEAD)" = "8c921d339fc940f1554e6a9c36eb93c68408e0a6"
+          p=app/src/main/java/com/nezabudka/testharness
+          for item in FinalMemoMediaActions.kt:9f75f369e09077be79baaaa48c390131314600e9 FinalExactMemosRenderer.kt:4bac0b63a20f99f95f1da5148f44d95f85255aec FinalIntegratedSecondaryRenderers.kt:11d1f29f566a762d7ddebfe0a10833640a7d872e; do
+            name=${item%:*}
+            blob=${item#*:}
+            test "$(git -C nde-baseline hash-object "$p/$name")" = "$blob"
+            cp "nde-baseline/$p/$name" "$RUNNER_TEMP/nde-baseline/$name"
+          done
+          rm -rf nde-baseline
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: fa3df7631ba04d89af782a0a63371051595e1dc8
+          ref: 847222fd39e77b08a87bb2c7144805c5f9674d48
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -250,16 +274,58 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Scoped six UI fixes with protected neighbours; rejected calendar patch absent
-        id: regression
+      - name: Reproduce prior failures with new independent tests
+        id: negative
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           umask 077
+          p=app/src/main/java/com/nezabudka/testharness
+          paths=( "$p/FinalMemoMediaActions.kt" "$p/FinalExactMemosRenderer.kt" "$p/FinalIntegratedSecondaryRenderers.kt" )
+          trap 'git restore --source=HEAD -- "${paths[@]}"' EXIT
+          for file in "${paths[@]}"; do cp "$RUNNER_TEMP/nde-baseline/${file##*/}" "$file"; done
+          test "$(git diff --name-only | wc -l)" = 3
           set +e
-          NEZ_FEEDBACK_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/feedback-captures" gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests com.nezabudka.testharness.FinalFeedback035UiTest --tests com.nezabudka.testharness.FinalFeedback029V7UiTest --tests com.nezabudka.testharness.FinalDisclosureInteraction20261206Test --tests com.nezabudka.testharness.FinalSettingsDisclosureMatrixTest --tests com.nezabudka.testharness.FinalOwnerPacket15PolicyTest --tests com.nezabudka.testharness.FinalEditorUiContractTest --tests com.nezabudka.testharness.FinalImeMotionUiTest --tests com.nezabudka.testharness.FinalOwner030UiTest --tests com.nezabudka.testharness.FinalAboutV7UiTest >"$RUNNER_TEMP/v7-reports/scoped.log" 2>&1
+          gradle --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests com.nezabudka.testharness.FinalMemoMediaFailureTest >"$RUNNER_TEMP/v7-reports/baseline.log" 2>&1
+          status=$?
+          set -e
+          printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/baseline-exit.txt"
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            mkdir -p "$RUNNER_TEMP/v7-reports/baseline-app"
+            cp -a app/build/test-results/testDebugUnitTest/. "$RUNNER_TEMP/v7-reports/baseline-app/"
+          fi
+          python3 - <<'PY'
+          import json,os,sys
+          from pathlib import Path
+          sys.path.insert(0,'ci')
+          from nde_junit_integrity import read_suite
+          root=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
+          expected=json.loads(Path('docs/pre-apk036-media-faults-20261227/EXPECTED.json').read_text())
+          seen=set(); failed=set(); totals=dict(tests=0,failures=0,errors=0,skipped=0)
+          for p in sorted((root/'baseline-app').glob('TEST-*.xml')):
+              xml,counts=read_suite(p,seen)
+              for k in totals: totals[k]+=counts[k]
+              failed.update(c.get('name') for c in xml.findall('testcase') if c.find('failure') is not None)
+          print('Baseline fault tests:',totals)
+          assert seen=={tuple(x) for x in expected['additions']}
+          assert totals['errors']==totals['skipped']==0
+          required={'refusedInsertIsFailureWithoutDeletingAnyRow','failedPublicationRemovesOnlyOwnRowAndDoesNotClaimSuccess','absentMediaUriShowsFailureInsteadOfSilentReturn','refusedChooserShowsFailureWithoutThrowing'}
+          assert required<=failed
+          assert (root/'baseline-exit.txt').read_text().strip()!='0'
+          PY
+      - name: Verify repaired media paths and protected neighbours
+        id: regression
+        if: always() && steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          git diff --quiet HEAD -- .
+          set +e
+          gradle --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests com.nezabudka.testharness.FinalMemoMediaFailureTest --tests com.nezabudka.testharness.FinalMemoMediaStoreTest --tests com.nezabudka.testharness.FinalMemoSharePolicyTest --tests com.nezabudka.testharness.FinalMemoPreviewPolicyTest >"$RUNNER_TEMP/v7-reports/scoped.log" 2>&1
           status=$?
           set -e
           printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/gradle-exit.txt"
@@ -267,91 +333,23 @@ jobs:
             mkdir -p "$RUNNER_TEMP/v7-reports/scoped-app"
             cp -a app/build/test-results/testDebugUnitTest/. "$RUNNER_TEMP/v7-reports/scoped-app/"
           fi
-          python3 - <<'PYTEST'
+          python3 - <<'PY'
           import sys,os,json
           from pathlib import Path
           sys.path.insert(0,'ci')
           from nde_junit_integrity import read_suite,identity_digest
           root=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
-          seen=set()
-          for p in sorted((root/'scoped-app').glob('TEST-*.xml')):read_suite(p,seen)
-          actual=(len(seen),identity_digest(seen))
-          expected=(95, 'c16cafd896165e4f8e1df8353195aca750b9459e0df1e0e90a52039025a17bc0')
-          print('Scoped count/digest:',actual,'MATCH' if actual==expected else 'MISMATCH')
-          assert actual==expected
+          expected=json.loads(Path('docs/pre-apk036-media-faults-20261227/EXPECTED.json').read_text())
+          seen=set();totals=dict(tests=0,failures=0,errors=0,skipped=0)
+          for p in sorted((root/'scoped-app').glob('TEST-*.xml')):
+              _,counts=read_suite(p,seen)
+              for k in totals: totals[k]+=counts[k]
+          match=seen=={tuple(x) for x in expected['scoped_identities']}
+          print('Scoped counts:',totals,'identity digest:',identity_digest(seen),'MATCH' if match else 'MISMATCH')
+          assert match and totals['tests']==expected['scoped_count']
+          assert totals['failures']==totals['errors']==totals['skipped']==0
           assert (root/'gradle-exit.txt').read_text().strip()=='0'
-          PYTEST
-      - name: Verify native measurements and captures from the scoped tests
-        id: capture
-        if: always() && steps.regression.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PYCAPTURE'
-          import os
-          from pathlib import Path
-          root=Path(os.environ['RUNNER_TEMP'])/'v7-reports/feedback-captures'
-          images=list(root.glob('*.png'))
-          assert len(images)==22,len(images)
-          assert all(p.stat().st_size>1000 for p in images)
-          print('22 native UI frames. Geometry assertions are in the scoped XML; whole visual/device acceptance remains open.')
-          PYCAPTURE
-      - name: Verify direct PDF gate and run full functional regression
-        id: full
-        if: steps.regression.outcome == 'success' && steps.capture.outcome == 'success'
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          set +e
-          (
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_reference_check.py' &&
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_direct_gate_entry.py' &&
-            "$RUNNER_TEMP/v7-py/bin/python" -m unittest discover -s ci -p 'test_v7_pdf_review.py'
-          ) >"$RUNNER_TEMP/v7-reports/direct-gate-unit.log" 2>&1
-          python_status=$?
-          gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest :app:lintDebug >"$RUNNER_TEMP/v7-reports/full-regression.log" 2>&1
-          status=$?
-          set -e
-          printf '%s\n' "$python_status" >"$RUNNER_TEMP/v7-reports/direct-gate-unit-exit.txt"
-          printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/gradle-exit.txt"
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build/test-results/testDebugUnitTest" ]; then
-              mkdir -p "$RUNNER_TEMP/v7-reports/full-$module"
-              cp -a "$module/build/test-results/testDebugUnitTest/." "$RUNNER_TEMP/v7-reports/full-$module/"
-            fi
-          done
-          if [ -d app/build/reports ]; then
-            find app/build/reports -maxdepth 1 -type f -name 'lint-results*' -exec cp '{}' "$RUNNER_TEMP/v7-reports/" ';'
-          fi
-          echo "Direct PDF gate unit exit: $python_status"
-          set +e
-          python3 - <<'PYINVENTORY'
-          import sys,json,os,importlib.util
-          from pathlib import Path
-          spec=importlib.util.spec_from_file_location('protected_diagnostics_inventory','docs/diagnostic-single-screen-20261226/verify_inventory.py')
-          protected=importlib.util.module_from_spec(spec);spec.loader.exec_module(protected)
-          delta=json.loads(Path('docs/feedback-0.1.35-ui/EXPECTED_DELTA.json').read_text())
-          assert delta['protected_count']==1834 and delta['new_count']==7 and delta['removed']==[]
-          protected.ADDITIONS|={tuple(x) for x in delta['additions']}
-          root=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
-          result=protected.verify(root)
-          assert sum(m['expected_count'] for m in result['modules'].values())==1841
-          (root/'expected-safety-inventory.json').write_text(json.dumps(result)+'\n')
-          print('Protected1834 identities plus7 predeclared UI additions: MATCH')
-          PYINVENTORY
-          inventory_status=$?
-          if [ "$inventory_status" = 0 ]; then
-            python3 ci/v7_regression_diagnostics.py --reports "$RUNNER_TEMP/v7-reports" --gradle-exit "$status" --expected-inventory "$RUNNER_TEMP/v7-reports/expected-safety-inventory.json"
-            regression_status=$?
-          else
-            regression_status=1
-          fi
-          set -e
-          test "$python_status" = 0
-          test "$regression_status" = 0
-          echo "Full functional regression completed; separate visual acceptance NOT_RUN."
+          PY
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
@@ -371,8 +369,7 @@ jobs:
           test "${{ steps.integrity.outcome }}" = success
           test "${{ steps.derived.outcome }}" = success
           test "${{ steps.regression.outcome }}" = success
-          test "${{ steps.capture.outcome }}" = success
-          test "${{ steps.full.outcome }}" = success
+          test "${{ steps.negative.outcome }}" = success
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -416,7 +413,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback-035-ui-tests-only-no-apk
+          name: pre-apk036-media-faults-encrypted-no-apk
           path: ${{ runner.temp }}/v7-report.cms
           compression-level: 0
           retention-days: 3
