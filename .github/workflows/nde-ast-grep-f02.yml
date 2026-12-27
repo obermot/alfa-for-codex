@@ -1,4 +1,4 @@
-name: NDE F02 real source and G12 index validation
+name: NDE F02 existing bridge and structural localization
 on:
   push:
     branches:
@@ -150,59 +150,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: d734e84de8ff03c506019650a2d25747e8aa5033
+          ref: 06b2b8dbf89f2780750f0040a84916914f1bec5b
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-research
           fetch-depth: 1
-          sparse-checkout: |
-            docs/research/nde-regression-protection-20261225/flat-color-g11/RESULT_INTERVAL_AUDIT.json
-            docs/research/nde-regression-protection-20261225/flat-color-g11/RESULT_PROVENANCE.json
-            docs/research/nde-regression-protection-20261225/flat-color-g11/interval.py
-            docs/research/nde-regression-protection-20261225/flat-color-g11/provenance.py
-            docs/research/nde-regression-protection-20261225/font-metrics-g12/NdeG12PaintProbe.kt
-            docs/research/nde-regression-protection-20261225/font-metrics-g12/RESULT_G12_INDEX_PROOF.json
-            docs/research/nde-regression-protection-20261225/font-metrics-g12/background_registration.py
-            docs/research/nde-regression-protection-20261225/font-metrics-g12/blank-control-patches.json
-            docs/research/nde-regression-protection-20261225/font-metrics-g12/ink_metrics.py
-            docs/research/nde-regression-protection-20261225/font-metrics-g12/paint_support.py
-            docs/research/nde-regression-protection-20261225/font-metrics-g12/probe-blank-control.py
-            docs/research/nde-regression-protection-20261225/functional-reuse-f02/probe-real-candidates.py
-            docs/research/nde-regression-protection-20261225/functional-reuse-f02/verify-r3.py
-            docs/research/nde-regression-protection-20261225/functional-rules-f01/RESULT_CATALOG_VOICE.json
-            docs/research/nde-regression-protection-20261225/functional-rules-f01/RESULT_FRESH_DISPATCH.json
-            docs/research/nde-regression-protection-20261225/functional-rules-f01/applicability.py
-            docs/research/nde-regression-protection-20261225/functional-rules-f01/catalog.json
-            docs/research/nde-regression-protection-20261225/functional-rules-f01/probe-catalog-dispatch.py
-            docs/research/nde-regression-protection-20261225/functional-rules-f01/probe-fresh-dispatch.py
-            docs/research/nde-regression-protection-20261225/offset-repair-g10/RESULT_HORIZONTAL_DISPATCH.json
-            docs/research/nde-regression-protection-20261225/offset-repair-g10/RESULT_HORIZONTAL_REPAIR.json
-            docs/research/nde-regression-protection-20261225/offset-repair-g10/REVIEW_BOUNDARY.json
-            docs/research/nde-regression-protection-20261225/offset-repair-g10/offset_model.py
-            docs/research/nde-regression-protection-20261225/offset-repair-g10/probe-dispatch.py
-            docs/research/nde-regression-protection-20261225/recipe-registry/experience-index-r2.json
-            docs/research/nde-regression-protection-20261225/recipe-registry/experience-index-r3.json
-            docs/research/nde-regression-protection-20261225/recipe-registry/experience.py
-            docs/research/nde-regression-protection-20261225/recipe-registry/test_experience.py
-            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/RESULT_MULTI_REPAIR.json
-            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/registry.json
-            docs/research/nde-regression-protection-20261225/registered-synthesis-g09/synthesis.py
-          sparse-checkout-cone-mode: false
-      - name: Validate accumulated experience with unchanged reader
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/nde-real-reports"
-          root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
-          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "d734e84de8ff03c506019650a2d25747e8aa5033"
-          test "$(git hash-object "$root/recipe-registry/experience.py")" = "c52bf472b0bb9092b80c75041368994983c05030"
-          test "$(git hash-object "$root/recipe-registry/test_experience.py")" = "96be9da0bbeb528593a728237d2629e9ff5359c8"
-          test "$(git hash-object "$root/functional-reuse-f02/verify-r3.py")" = "f4d25b0c840e74b25655dcb3f8f78ebd87e13d02"
-          python3 -B "$root/recipe-registry/test_experience.py" >"$RUNNER_TEMP/nde-real-reports/r3-tests.log" 2>&1 || { echo F02_R3_TESTS_BLOCKED; exit 1; }
-          echo F02_R3_TESTS_PASS
-          python3 -B "$root/functional-reuse-f02/verify-r3.py" >"$RUNNER_TEMP/nde-real-reports/r3.log" 2>&1 || { echo F02_R3_BLOCKED; exit 1; }
-          grep -E '^F02_R3_(ENTRIES 6 OF 6|UNCHANGED 5 OF 5|AUTHORITY_NONE|PASS)$' "$RUNNER_TEMP/nde-real-reports/r3.log"
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
@@ -290,7 +242,7 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Generate and independently test real historical source candidates
+      - name: Connect structural candidate to existing review and export
         shell: bash
         working-directory: nde-product
         run: |
@@ -298,12 +250,16 @@ jobs:
           umask 077
           mkdir -p "$RUNNER_TEMP/nde-real-reports"
           root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/functional-reuse-f02"
+          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "06b2b8dbf89f2780750f0040a84916914f1bec5b"
+          test "$(git hash-object "$root/probe-bridge.py")" = "aeb1a996fa8494939cc7e8aacc7d79f922dfcbfa"
           test "$(git hash-object "$root/probe-real-candidates.py")" = "1d65f18217ce885c82eec9d0f0542ba8adbeb91b"
+          test "$(git hash-object "$root/RESULT_REAL_CANDIDATES.json")" = "d640d27e49db75a1988605d015f4b691023a99e6"
+          python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1],encoding="utf-8").read())' "$root/probe-bridge.py"
           set +e
-          python3 -B "$root/probe-real-candidates.py" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
+          python3 -B "$root/probe-bridge.py" >"$RUNNER_TEMP/nde-real-reports/bridge-driver.log" 2>&1
           rc=$?
           set -e
-          grep -E '^(F02_REAL_BASELINE 7 OF 7|F02_REAL_MUTANT EXPECTED_FAILURE|F02_REAL_CASE_PASS|F02_REAL_MUTANTS 2 OF 2|F02_REAL_CANDIDATES 4 OF 4|F02_REAL_UNIQUE_WINNERS 2 OF 2|F02_REAL_PASS)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
+          grep -E '^(F02_BRIDGE_KIT_PASS|F02_BRIDGE_LOCALIZATION_PASS|F02_BRIDGE_CASE_PASS|F02_BRIDGE_LOCALIZATION 2 OF 2|F02_BRIDGE_INDEPENDENT_TESTS 14 OF 14|F02_BRIDGE_EXPORTS 2 OF 2|F02_BRIDGE_PASS|F02_BRIDGE_BLOCKED)$' "$RUNNER_TEMP/nde-real-reports/bridge-driver.log" || true
           exit "$rc"
       - name: Verify no APK and original checkout restored
         if: always()
@@ -357,7 +313,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nde-f02-real-candidates-encrypted-evidence
+          name: nde-f02-bridge-encrypted-evidence
           path: ${{ runner.temp }}/nde-private.cms
           retention-days: 7
           if-no-files-found: error
