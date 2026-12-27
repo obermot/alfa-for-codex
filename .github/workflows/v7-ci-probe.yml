@@ -236,15 +236,17 @@ jobs:
           with (reports/'scoped-gradle.log').open('w') as log:
               result=subprocess.run(command,stdout=log,stderr=subprocess.STDOUT)
           after=fingerprint()
-          seen=set();counts=dict(tests=0,failures=0,errors=0,skipped=0)
+          seen=set();failed=set();counts=dict(tests=0,failures=0,errors=0,skipped=0)
           for path in sorted(Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')):
-              _,row=read_suite(path,seen)
+              root,row=read_suite(path,seen)
+              failed.update((c.get('classname'),c.get('name')) for c in root.findall('testcase') if c.find('failure') is not None or c.find('error') is not None or c.find('skipped') is not None)
               for k in counts: counts[k]+=row[k]
               target=reports/'app';target.mkdir(exist_ok=True);shutil.copy2(path,target/path.name)
           expected=set(map(tuple,spec['identities']))
           match=seen==expected and len(seen)==spec['modules']['app']['expected_count'] and identity_digest(seen)==spec['modules']['app']['expected_sha256']
           no_apk=not any(Path('.').glob('**/build/outputs/**/*.apk'))
           summary=dict(source=os.environ['SOURCE_SHA'],gradle_exit=result.returncode,counts=counts,identity_match=match,identity_sha256=identity_digest(seen),fingerprint_before=before,fingerprint_after=after,no_apk=no_apk)
+          summary['failed_inventory_indices']=[i for i,row in enumerate(spec['identities']) if tuple(row) in failed]
           summary['passed']=result.returncode==0 and match and counts['failures']==counts['errors']==counts['skipped']==0 and before==after and no_apk
           (reports/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
           Path(os.environ['RUNNER_TEMP'],'voice036-summary.json').write_text(json.dumps(summary,indent=2)+'\n')
