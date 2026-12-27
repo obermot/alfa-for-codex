@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: ac1bde89550a14fc2d2ac7fe8bb05effdbca2fd7
+      SOURCE_SHA: 64c6c0f607b831b3d3e337dacfd59b289a1074a4
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: ac1bde89550a14fc2d2ac7fe8bb05effdbca2fd7
+          ref: 64c6c0f607b831b3d3e337dacfd59b289a1074a4
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -250,7 +250,7 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Scoped six UI fixes and calendar with protected neighbours
+      - name: Scoped six UI fixes with protected neighbours; rejected calendar patch absent
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
@@ -259,7 +259,7 @@ jobs:
           set -euo pipefail
           umask 077
           set +e
-          NEZ_FEEDBACK_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/feedback-captures" gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests com.nezabudka.testharness.FinalFeedback035UiTest --tests com.nezabudka.testharness.FinalDeviceCompatibilityGeometryTest --tests com.nezabudka.testharness.FinalDeviceCompatibilityCalendarUiTest --tests com.nezabudka.testharness.FinalFeedback029V7UiTest --tests com.nezabudka.testharness.FinalDisclosureInteraction20261206Test --tests com.nezabudka.testharness.FinalSettingsDisclosureMatrixTest --tests com.nezabudka.testharness.FinalOwnerPacket15PolicyTest --tests com.nezabudka.testharness.FinalEditorUiContractTest --tests com.nezabudka.testharness.FinalImeMotionUiTest --tests com.nezabudka.testharness.FinalOwner030UiTest --tests com.nezabudka.testharness.FinalAboutV7UiTest >"$RUNNER_TEMP/v7-reports/scoped.log" 2>&1
+          NEZ_FEEDBACK_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/feedback-captures" gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests com.nezabudka.testharness.FinalFeedback035UiTest --tests com.nezabudka.testharness.FinalFeedback029V7UiTest --tests com.nezabudka.testharness.FinalDisclosureInteraction20261206Test --tests com.nezabudka.testharness.FinalSettingsDisclosureMatrixTest --tests com.nezabudka.testharness.FinalOwnerPacket15PolicyTest --tests com.nezabudka.testharness.FinalEditorUiContractTest --tests com.nezabudka.testharness.FinalImeMotionUiTest --tests com.nezabudka.testharness.FinalOwner030UiTest --tests com.nezabudka.testharness.FinalAboutV7UiTest >"$RUNNER_TEMP/v7-reports/scoped.log" 2>&1
           status=$?
           set -e
           printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/gradle-exit.txt"
@@ -276,7 +276,7 @@ jobs:
           seen=set()
           for p in sorted((root/'scoped-app').glob('TEST-*.xml')):read_suite(p,seen)
           actual=(len(seen),identity_digest(seen))
-          expected=(105, '8e4093fce3fa8c846e23caa6db980786a8944811b15ddafd8d39f586385b44c9')
+          expected=(95, 'c16cafd896165e4f8e1df8353195aca750b9459e0df1e0e90a52039025a17bc0')
           print('Scoped count/digest:',actual,'MATCH' if actual==expected else 'MISMATCH')
           assert actual==expected
           assert (root/'gradle-exit.txt').read_text().strip()=='0'
@@ -333,13 +333,13 @@ jobs:
           spec=importlib.util.spec_from_file_location('protected_diagnostics_inventory','docs/diagnostic-single-screen-20261226/verify_inventory.py')
           protected=importlib.util.module_from_spec(spec);spec.loader.exec_module(protected)
           delta=json.loads(Path('docs/feedback-0.1.35-ui/EXPECTED_DELTA.json').read_text())
-          assert delta['protected_count']==1834 and delta['new_count']==17 and delta['removed']==[]
+          assert delta['protected_count']==1834 and delta['new_count']==7 and delta['removed']==[]
           protected.ADDITIONS|={tuple(x) for x in delta['additions']}
           root=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
           result=protected.verify(root)
-          assert sum(m['expected_count'] for m in result['modules'].values())==1851
+          assert sum(m['expected_count'] for m in result['modules'].values())==1841
           (root/'expected-safety-inventory.json').write_text(json.dumps(result)+'\n')
-          print('Protected1834 identities plus17 predeclared UI/calendar additions: MATCH')
+          print('Protected1834 identities plus7 predeclared UI additions: MATCH')
           PYINVENTORY
           inventory_status=$?
           if [ "$inventory_status" = 0 ]; then
