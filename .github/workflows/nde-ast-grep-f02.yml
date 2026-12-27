@@ -1,4 +1,4 @@
-name: NDE P04 native Gradle cache and narrow verification
+name: NDE P07B local color and protected-frame capture
 on:
   push:
     branches:
@@ -130,18 +130,30 @@ jobs:
                   with report.open("a") as out: out.write("CACHE_ADMITTED: 14/14 independent SHA256 matches; read-only seed. Full Android resolution still unproven.\n")
                   print("Pinned public seed admitted read-only.")
           PY
-      - name: Check out exact private cache probe
+      - name: Check out exact private capture probe
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: 35394cf4b4829076aa4c80ca8221ce6048c38247
+          ref: 68e91e600d49f3d28a7af945ed76d724406cb9c7
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
-            /docs/research/nde-regression-protection-20261225/point-repair-p04/probe-cache.py
+            /docs/research/nde-regression-protection-20261225/point-repair-p07/probe-color-capture.py
           sparse-checkout-cone-mode: false
           path: nde-research
+      - name: Check out admitted point guard
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/NDE-framework
+          ref: 9b67c32cb7dcfb078bb015d1cfa0c0c6be39a8cb
+          token: ${{ secrets.NDE_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            /tools/point-repair/point_guard.py
+          sparse-checkout-cone-mode: false
+          path: nde-guard
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
@@ -229,21 +241,22 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Native cache on unchanged and deliberately changed narrow test inputs
+      - name: Capture only home page 7, two profiles and two themes
         shell: bash
         working-directory: nde-product
         run: |
           set -euo pipefail
           umask 077
           mkdir -p "$RUNNER_TEMP/nde-real-reports"
-          probe="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/point-repair-p04/probe-cache.py"
-          test "$(git hash-object "$probe")" = "87fa1a2af5460b7b3294f90dc34e7041ad41817a"
-          test ! -d "$GRADLE_USER_HOME/caches/build-cache-1"
+          probe="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/point-repair-p07/probe-color-capture.py"
+          export P07_GUARD="$GITHUB_WORKSPACE/nde-guard/tools/point-repair/point_guard.py"
+          test "$(git hash-object "$probe")" = "b1cb1f4ed92e223165db52ef83ea7d239f915e6d"
+          test "$(git hash-object "$P07_GUARD")" = "710c3286c908fa31d7486815c46807eac53e81d9"
           set +e
           python3 -B "$probe" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
           rc=$?
           set -e
-          grep -E '^P04_(CASE_(COLD|UNCHANGED|MUTANT|RESTORED)_(EXECUTED|FAILED|UP_TO_DATE|FROM_CACHE)|MUTATION_INVALIDATED_PASS|(IDENTICAL|RESTORED)_REUSE_(PASS|NOT_OBSERVED)|OBSERVATION_COMPLETE|BLOCKED)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
+          grep -E '^P07B_(GUARD_LOCAL_ACCEPT_SHARED_BLOCK|CAPTURE_(BASE_LIGHT|BASE_DARK|LOCAL_LIGHT|LOCAL_DARK|SHARED_LIGHT)_PASS|CAPTURE_10_FRAMES_10_JUNIT_OUTCOMES|BLOCKED)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
           exit "$rc"
       - name: Stop isolated Gradle daemon
         if: always()
@@ -304,7 +317,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nde-p04-cache-encrypted-evidence
+          name: nde-p07b-color-encrypted-evidence
           path: ${{ runner.temp }}/nde-private.cms
           retention-days: 7
           if-no-files-found: error
