@@ -1,4 +1,4 @@
-name: Six UI fixes and calendar - tests only - APK disabled by owner
+name: Six UI fixes - targeted and protected regression - NO APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 397c7fccab94ed2db9abe5b4880c87d26f514fc8
+      SOURCE_SHA: ac1bde89550a14fc2d2ac7fe8bb05effdbca2fd7
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,10 +133,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 397c7fccab94ed2db9abe5b4880c87d26f514fc8
+          ref: ac1bde89550a14fc2d2ac7fe8bb05effdbca2fd7
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - name: Prepare isolated toolchain
         shell: bash
         run: |
@@ -412,60 +412,12 @@ jobs:
           openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/v7-plaintext.tar.gz" -outform DER -out "$RUNNER_TEMP/v7-report.cms" "$RUNNER_TEMP/v7-cert.pem"
           test -s "$RUNNER_TEMP/v7-report.cms"
           rm -f "$RUNNER_TEMP/v7-plaintext.tar.gz"
-      - name: Split authenticated report into bounded transport parts
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          split -b 24M -d -a 2 "$RUNNER_TEMP/v7-report.cms" "$RUNNER_TEMP/v7-report.cms.part-"
-          python3 - <<'PYPARTS'
-          import hashlib,json,os
-          from pathlib import Path
-          root=Path(os.environ['RUNNER_TEMP'])
-          parts=sorted(root.glob('v7-report.cms.part-*'))
-          assert 1<=len(parts)<=4
-          data={'source':os.environ['SOURCE_SHA'],'cms_sha256':hashlib.sha256((root/'v7-report.cms').read_bytes()).hexdigest(),'parts':[{'name':p.name,'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in parts]}
-          (root/'v7-report.parts.json').write_text(json.dumps(data,indent=2)+'\n')
-          print('Authenticated CMS transport parts:',len(parts))
-          PYPARTS
-      - name: Upload bounded encrypted report part 0
+      - name: Upload encrypted test evidence only
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback-036-encrypted-part-00
-          path: |
-            ${{ runner.temp }}/v7-report.cms.part-00
-            ${{ runner.temp }}/v7-report.parts.json
+          name: feedback-035-ui-tests-only-no-apk
+          path: ${{ runner.temp }}/v7-report.cms
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
-      - name: Upload bounded encrypted report part 1
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: feedback-036-encrypted-part-01
-          path: |
-            ${{ runner.temp }}/v7-report.cms.part-01
-          compression-level: 0
-          retention-days: 3
-          if-no-files-found: ignore
-      - name: Upload bounded encrypted report part 2
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: feedback-036-encrypted-part-02
-          path: |
-            ${{ runner.temp }}/v7-report.cms.part-02
-          compression-level: 0
-          retention-days: 3
-          if-no-files-found: ignore
-      - name: Upload bounded encrypted report part 3
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: feedback-036-encrypted-part-03
-          path: |
-            ${{ runner.temp }}/v7-report.cms.part-03
-          compression-level: 0
-          retention-days: 3
-          if-no-files-found: ignore
