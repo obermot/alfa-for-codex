@@ -1,4 +1,4 @@
-name: Six UI fixes and bounded calendar - guarded validation - no APK
+name: Six UI fixes and calendar - guarded0.1.36 test APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: e5bb8a08257d97e5a3e27674ec559d4349be4f3f
+      SOURCE_SHA: 397c7fccab94ed2db9abe5b4880c87d26f514fc8
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,10 +133,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: e5bb8a08257d97e5a3e27674ec559d4349be4f3f
+          ref: 397c7fccab94ed2db9abe5b4880c87d26f514fc8
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
-          fetch-depth: 1
+          fetch-depth: 0
       - name: Prepare isolated toolchain
         shell: bash
         run: |
@@ -373,6 +373,209 @@ jobs:
           test "${{ steps.regression.outcome }}" = success
           test "${{ steps.capture.outcome }}" = success
           test "${{ steps.full.outcome }}" = success
+      - name: Check reference map and static release preconditions
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1
+          (
+            node ci/nde_sync_contract_map.js --check
+            node ci/test_nde_sync_contract_map.js
+            python3 -m unittest discover -s ci -p test_nde_sync_contract_map_cli.py
+            python3 ci/work_base_check.py --structure-only
+            python3 ci/dynamic_reference_check.py
+            python3 ci/system_impact_audit.py
+            python3 ci/ui_regex_icu_check.py
+            python3 -m py_compile ci/v7_license_reviewed_delta.py ci/v7_verify_test_apk_031.py
+          ) >"$RUNNER_TEMP/v7-reports/release-preconditions.log" 2>&1 || { echo "Static preconditions blocked; no APK."; exit 1; }
+          echo "Static release preconditions passed."
+      - name: Verify previous signer and prepare exact current license candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          reports="$RUNNER_TEMP/v7-reports"
+          mkdir -p "$reports/package"
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --init-script docs/feedback-0.1.29/implementation/v7-license-inventory.init.gradle :app:v7LicenseInventory >"$reports/license-inventory.log" 2>&1
+          (
+            PYTHONPATH=ci python3 - <<'PY'
+          import json,os,hashlib,subprocess
+          from pathlib import Path
+          from v7_verify_test_apk_031 import inspect,PREVIOUS,PREVIOUS_PROOF
+          from v7_license_refresh import scoped_paths,git_blob
+          plan=json.loads(Path("docs/releases/0.1.36/PLAN.json").read_text())
+          out=Path(os.environ["RUNNER_TEMP"],"v7-reports","package")
+          bt=Path(os.environ["ANDROID_HOME"],"build-tools","36.0.0")
+          assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==os.environ["SOURCE_SHA"]
+          assert scoped_paths()==plan["current_tree"]
+          receipt=Path(plan["latestReceipt"]["path"])
+          assert git_blob(receipt)==plan["latestReceipt"]["git_blob"]
+          assert hashlib.sha256(receipt.read_bytes()).hexdigest()==plan["latestReceipt"]["sha256"]
+          latest=json.loads(receipt.read_text())
+          previous=inspect(PREVIOUS,bt,out,"previous")
+          original=json.loads(PREVIOUS_PROOF.read_text())
+          assert all(previous[k]==original[k] for k in ("package","version_code","version_name","certificate_sha256","bytes","sha256"))
+          assert latest["signature_verify"]==latest["crc"]=="PASS" and latest["sha256"]==plan["latestReceipt"]["apk_sha256"]
+          assert latest["package"]==previous["package"]==plan["version"]["applicationId"]
+          assert latest["certificate_sha256"]==previous["certificate_sha256"]==plan["version"]["certificate"]
+          assert latest["version_code"]==135 and latest["version_name"]=="0.1.35" and previous["version_code"]<=135
+          (out/"previous-apk-proof.json").write_text(json.dumps(previous,indent=2)+"\n")
+          (out/"latest-delivered-receipt.json").write_text(json.dumps(latest,indent=2)+"\n")
+          PY
+            PYTHONPATH=ci python3 - <<'PYDELTA'
+          import copy,json,os,subprocess
+          from pathlib import Path
+          import assistant_release_gate as gate
+          from v7_license_refresh import scoped_paths,git_blob
+          root=Path('.').resolve()
+          plan=json.loads(Path('docs/releases/0.1.36/PLAN.json').read_text())
+          lockpath=Path('THIRD_PARTY_LOCK.json')
+          old=json.loads(lockpath.read_text())
+          reports=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
+          inv=json.loads((reports/'runtime.json').read_text())
+          assert scoped_paths()==plan['current_tree']
+          assert git_blob(lockpath)==plan['previous_lock_git_blob']
+          assert old['composition_sha256']==plan['expected_previous_composition']
+          assert old['source_review']['reviewed_source_sha']==plan['previous_review']
+          assert (len(old['components']),len(old['resources']),len(old['models']))==(65,187,3)
+          previous,current=plan['previous_tree'],plan['current_tree']
+          assert set(previous)<=set(current)
+          added=set(current)-set(previous)
+          assert len(added)==6 and added==set(plan['new_first_party_paths'])
+          assert all(p.endswith('.kt') and p.startswith(('app/src/main/java/com/nezabudka/','diagnostics/src/main/java/com/nezabudka/')) for p in added)
+          for path,blob in previous.items():
+              assert subprocess.check_output(['git','rev-parse',plan['previous_review']+':'+path],text=True).strip()==blob
+          changed={p for p in current if previous.get(p)!=current[p]}
+          declared={r['path']:r for r in plan['changes']}
+          assert len(declared)==len(plan['changes']) and changed==set(declared)
+          for path,row in declared.items():
+              assert row['old_git_blob']==previous.get(path) and row['new_git_blob']==current[path]
+              if path=='app/build.gradle.kts':
+                  before=subprocess.check_output(['git','cat-file','blob',previous[path]])
+                  assert before.count(b'versionCode = 135')==before.count(b'versionName = "0.1.35"')==1
+                  assert Path(path).read_bytes()==before.replace(b'versionCode = 135',b'versionCode = 136').replace(b'versionName = "0.1.35"',b'versionName = "0.1.36"')
+              else:
+                  assert path.endswith('.kt') and path.startswith(('app/src/main/java/com/nezabudka/','diagnostics/src/main/java/com/nezabudka/'))
+          assert plan['resource_changes']==plan['source_adaptations_changed']==[]
+          assert set(gate.resource_files(root))=={r['path'] for r in old['resources']}
+          assert all(gate.digest(root/r['path'])==r['sha256'] for r in old['resources'])
+          assert all(gate.digest(root/path)==sha for r in old.get('source_adaptations',[]) for path,sha in r.get('files',{}).items())
+          def pins(rows):return sorted((r['coordinate'],r['sha256']) for r in rows)
+          assert len(inv)==65 and pins(inv)==pins(old['components'])
+          fp=gate.composition(root,inv)
+          issues=gate.validate(old,inv,fp,root)
+          assert issues==['Missing/stale approval for actual code/resources/ASR descriptors/runtime binaries'],issues
+          candidate=copy.deepcopy(old)
+          candidate['source_review'].update(status='PASS',basis=plan['review'],reviewed_source_sha=plan['candidate_source'],prior_review_sha=plan['previous_review'],delta_manifest='docs/releases/0.1.36/PLAN.json')
+          candidate['reviewer']='ChatGPT — exact engineering provenance delta review; not independent legal opinion or owner exception'
+          candidate['composition_sha256']=fp
+          candidate['reason']='Exact65 approved runtime binaries/native entries,187 resources,3 model descriptors,source adaptations and85 original notices retained; six explicitly reviewed first-party additions and declared source/version delta only. Unchanged NZ-LIC-001 pre/post package mandatory.'
+          for key in set(old)-{'source_review','reviewer','composition_sha256','reason'}:assert candidate[key]==old[key]
+          assert not gate.validate(candidate,inv,fp,root)
+          out=reports/'package'
+          proof={'status':'PREPACKAGE_PASS_CANDIDATE','source':plan['candidate_source'],'composition_sha256':fp,'runtime_components':65,'resources':187,'models':3,'old_lock_issues':issues,'candidate_issues':[],'new_first_party_paths':sorted(added),'apk_created':False,'postpackage':'NOT_RUN'}
+          for name,obj in [('THIRD_PARTY_LOCK.candidate.json',candidate),('license-refresh-proof.json',proof)]:
+              with (out/name).open('x',encoding='utf-8') as f:json.dump(obj,f,ensure_ascii=False,indent=2);f.write('\n')
+          print('Exact first-party delta and actual65 runtime binary pins verified by unchanged NZ-LIC-001; candidate only, no APK yet.')
+          PYDELTA
+            test -z "$(git diff --name-only HEAD -- .)"
+            cp "$reports/package/THIRD_PARTY_LOCK.candidate.json" THIRD_PARTY_LOCK.json
+            python3 ci/assistant_release_gate.py "$reports/runtime.json" --build-id "0.1.36-prepackage" --report "$reports/license-prepackage.md"
+            PYTHONPATH=ci python3 - <<'PY'
+          import json,os,hashlib
+          from pathlib import Path
+          lock=json.loads(Path("THIRD_PARTY_LOCK.json").read_text())
+          out=Path(os.environ["RUNNER_TEMP"],"v7-reports","package")
+          notices={}
+          records=lock["components"]+lock["models"]+lock.get("source_adaptations",[])+[r for r in lock["resources"] if r.get("origin")=="third-party-font"]
+          for r in records:
+              for n in r.get("license_files",[]):
+                  assert n["path"] not in notices or notices[n["path"]]==n["sha256"]
+                  notices[n["path"]]=n["sha256"]
+          assert len(notices)==85
+          parts=[b"Nezabudka 0.1.36 - original third-party licenses and notices\n"]
+          for path,sha in sorted(notices.items()):
+              raw=Path(path).read_bytes()
+              assert hashlib.sha256(raw).hexdigest()==sha
+              parts.extend([("\n\n===== "+path+" | SHA-256 "+sha+" =====\n").encode(),raw,b"\n"])
+          (out/"Nezabudka-0.1.36-licenses.txt").write_bytes(b"".join(parts))
+          (out/"notice-inventory.json").write_text(json.dumps(notices,indent=2)+"\n")
+          PY
+          ) >"$reports/package-preconditions.log" 2>&1 || { echo "Exact source/license or signer preconditions blocked; no APK."; exit 1; }
+          cmp THIRD_PARTY_LOCK.json "$reports/package/THIRD_PARTY_LOCK.candidate.json"
+          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
+          test -z "$(find . -path '*/build/outputs/apk/*' -type f -name '*.apk' -print -quit)"
+          echo "Prepackage admission passed."
+      - name: Assemble one owner-authorized test APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          reports="$RUNNER_TEMP/v7-reports"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          cmp THIRD_PARTY_LOCK.json "$reports/package/THIRD_PARTY_LOCK.candidate.json"
+          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:assembleDebug >"$reports/assemble.log" 2>&1 || { echo "Assembly blocked; encrypted details retained."; exit 1; }
+          cp LICENSE_GATE_RESULT.md "$reports/license-gradle-prebuild.md"
+          git diff --quiet HEAD -- . ':!LICENSE_GATE_RESULT.md' ':!THIRD_PARTY_LOCK.json'
+          git restore --source=HEAD -- LICENSE_GATE_RESULT.md
+          cmp THIRD_PARTY_LOCK.json "$reports/package/THIRD_PARTY_LOCK.candidate.json"
+          echo "Single assembly completed; independent verification follows."
+      - name: Verify actual APK signature, compatibility, resources and notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          reports="$RUNNER_TEMP/v7-reports"
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          (
+            PYTHONPATH=ci python3 - <<'PY'
+          import json,os,hashlib,zipfile,subprocess
+          from pathlib import Path
+          import assistant_release_gate as gate
+          from v7_verify_test_apk_031 import inspect
+          from v7_license_refresh import scoped_paths,git_blob
+          root=Path(".").resolve()
+          plan=json.loads(Path("docs/releases/0.1.36/PLAN.json").read_text())
+          reports=Path(os.environ["RUNNER_TEMP"],"v7-reports")
+          out=reports/"package"
+          apk=Path("app/build/outputs/apk/debug/app-debug.apk")
+          lockpath=Path("THIRD_PARTY_LOCK.json")
+          lock=json.loads(lockpath.read_text())
+          inv=json.loads(Path("build/assistant-gate/runtime.json").read_text())
+          before=json.loads((reports/"runtime.json").read_text())
+          def pins(rows):return sorted((r["coordinate"],r["sha256"]) for r in rows)
+          assert pins(inv)==pins(before) and len(inv)==65
+          assert scoped_paths()==plan["current_tree"]
+          assert lockpath.read_bytes()==(out/"THIRD_PARTY_LOCK.candidate.json").read_bytes()
+          fp=gate.composition(root,inv)
+          assert lock["source_review"]["reviewed_source_sha"]==plan["candidate_source"]
+          assert not (gate.validate(lock,inv,fp,root)+gate.validate_apk(lock,apk,root))
+          actual=inspect(apk,Path(os.environ["ANDROID_HOME"],"build-tools","36.0.0"),out,"candidate")
+          latest=json.loads((out/"latest-delivered-receipt.json").read_text())
+          assert actual["package"]==latest["package"]==plan["version"]["applicationId"]
+          assert actual["certificate_sha256"]==latest["certificate_sha256"]==plan["version"]["certificate"]
+          assert actual["version_code"]==136>latest["version_code"] and actual["version_name"]=="0.1.36"
+          assert actual["sha256"]!=latest["sha256"] and actual["bytes"]<=150_000_000
+          notices=json.loads((out/"notice-inventory.json").read_text())
+          with zipfile.ZipFile(apk) as z:
+              for path,sha in notices.items():
+                  prefix="app/src/main/"
+                  assert path.startswith(prefix)
+                  assert hashlib.sha256(z.read(path[len(prefix):])).hexdigest()==sha
+          actual.update(source_checkout=os.environ["SOURCE_SHA"],reviewed_source=plan["candidate_source"],composition_sha256=fp,lock_blob=git_blob(lockpath),lock_sha256=gate.digest(lockpath),license_whole_apk="PASS",static_update_compatibility="PASS",previous_sha256=latest["sha256"],original_notices=len(notices),physical_install_update="NOT_RUN",physical_microphone_and_speaker="NOT_RUN",full_visual_owner_acceptance=False,test_apk=True,regression_run=os.environ["GITHUB_RUN_ID"],regression=plan["regression"])
+          (out/"APK.json").write_text(json.dumps(actual,indent=2)+"\n")
+          PY
+            python3 ci/assistant_release_gate.py build/assistant-gate/runtime.json --apk "$apk" --build-id "0.1.36-postpackage" --report "$reports/license-postpackage.md"
+          ) >"$reports/package-verify.log" 2>&1 || { echo "Whole APK verification failed; no APK delivery."; exit 1; }
+          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$reports/source-fingerprint-after-package.txt"
+          cmp "$reports/source-fingerprint.txt" "$reports/source-fingerprint-after-package.txt"
+          git diff --quiet HEAD -- . ':!THIRD_PARTY_LOCK.json'
+          cmp THIRD_PARTY_LOCK.json "$reports/package/THIRD_PARTY_LOCK.candidate.json"
+          cp "$apk" "$reports/Nezabudka-0.1.36-test.apk"
+          echo "Verified signed test APK retained in encrypted report only."
       - name: Encrypt detailed logs
         if: always()
         shell: bash
@@ -412,11 +615,60 @@ jobs:
           openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/v7-plaintext.tar.gz" -outform DER -out "$RUNNER_TEMP/v7-report.cms" "$RUNNER_TEMP/v7-cert.pem"
           test -s "$RUNNER_TEMP/v7-report.cms"
           rm -f "$RUNNER_TEMP/v7-plaintext.tar.gz"
-      - name: Upload encrypted report only
+      - name: Split authenticated report into bounded transport parts
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          split -b 24M -d -a 2 "$RUNNER_TEMP/v7-report.cms" "$RUNNER_TEMP/v7-report.cms.part-"
+          python3 - <<'PYPARTS'
+          import hashlib,json,os
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])
+          parts=sorted(root.glob('v7-report.cms.part-*'))
+          assert 1<=len(parts)<=4
+          data={'source':os.environ['SOURCE_SHA'],'cms_sha256':hashlib.sha256((root/'v7-report.cms').read_bytes()).hexdigest(),'parts':[{'name':p.name,'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in parts]}
+          (root/'v7-report.parts.json').write_text(json.dumps(data,indent=2)+'\n')
+          print('Authenticated CMS transport parts:',len(parts))
+          PYPARTS
+      - name: Upload bounded encrypted report part 0
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback-035-ui-calendar-encrypted-evidence
-          path: ${{ runner.temp }}/v7-report.cms
+          name: feedback-036-encrypted-part-00
+          path: |
+            ${{ runner.temp }}/v7-report.cms.part-00
+            ${{ runner.temp }}/v7-report.parts.json
+          compression-level: 0
           retention-days: 3
           if-no-files-found: error
+      - name: Upload bounded encrypted report part 1
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feedback-036-encrypted-part-01
+          path: |
+            ${{ runner.temp }}/v7-report.cms.part-01
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Upload bounded encrypted report part 2
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feedback-036-encrypted-part-02
+          path: |
+            ${{ runner.temp }}/v7-report.cms.part-02
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Upload bounded encrypted report part 3
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feedback-036-encrypted-part-03
+          path: |
+            ${{ runner.temp }}/v7-report.cms.part-03
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: ignore
