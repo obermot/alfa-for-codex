@@ -1,4 +1,4 @@
-name: Voice delegate 036 exact scoped verification - NO APK
+name: Voice delegate 036 fixture isolation verification - NO APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SOURCE_SHA: ea42180e0f0fd67f31e41c7d762c1b0e54ddc864
+      SOURCE_SHA: 1bcd1eadcf974f7e19953b9b6fee0adf7cc969da
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -225,7 +225,7 @@ jobs:
           sys.path.insert(0,'ci')
           from nde_junit_integrity import read_suite, identity_digest
           reports=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
-          spec=json.loads(Path('docs/feedback-0.1.36-voice-delegate-20261227/EXPECTED_SCOPED_INVENTORY.json').read_text())
+          spec=json.loads(Path('docs/feedback-0.1.36-voice-delegate-20261227/EXPECTED_FIXTURE_INVENTORY.json').read_text())
           def fingerprint():
               paths=subprocess.check_output(['git','ls-files','-z','app/src','reminderdata/src','diagnostics/src','ci','settings.gradle.kts','build.gradle.kts','gradle.properties','app/build.gradle.kts']).decode().split('\0')
               return hashlib.sha256(json.dumps([(p,hashlib.sha256(Path(p).read_bytes()).hexdigest()) for p in sorted(filter(None,paths))],separators=(',',':')).encode()).hexdigest()
