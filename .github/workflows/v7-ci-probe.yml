@@ -1,22 +1,22 @@
-name: Six UI fixes - targeted and protected regression - NO APK
+name: Combined pre-APK 1855 protected functional regression - NO APK
 on:
   push:
     branches:
-      - assistant/feedback-035-ui-calendar-check-20261227
+      - assistant/pre-apk036-combined-regression-20261227
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: feedback-035-ui-calendar-20261227
+  group: pre-apk036-combined-regression-20261227
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: fa3df7631ba04d89af782a0a63371051595e1dc8
+      SOURCE_SHA: bad9bad74b36a4e5999ac19e90f920da4e67c934
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: fa3df7631ba04d89af782a0a63371051595e1dc8
+          ref: bad9bad74b36a4e5999ac19e90f920da4e67c934
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -250,55 +250,9 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Scoped six UI fixes with protected neighbours; rejected calendar patch absent
-        id: regression
-        if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          set +e
-          NEZ_FEEDBACK_CAPTURE_DIR="$RUNNER_TEMP/v7-reports/feedback-captures" gradle --no-daemon --console=plain --max-workers=2 --continue --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests com.nezabudka.testharness.FinalFeedback035UiTest --tests com.nezabudka.testharness.FinalFeedback029V7UiTest --tests com.nezabudka.testharness.FinalDisclosureInteraction20261206Test --tests com.nezabudka.testharness.FinalSettingsDisclosureMatrixTest --tests com.nezabudka.testharness.FinalOwnerPacket15PolicyTest --tests com.nezabudka.testharness.FinalEditorUiContractTest --tests com.nezabudka.testharness.FinalImeMotionUiTest --tests com.nezabudka.testharness.FinalOwner030UiTest --tests com.nezabudka.testharness.FinalAboutV7UiTest >"$RUNNER_TEMP/v7-reports/scoped.log" 2>&1
-          status=$?
-          set -e
-          printf '%s\n' "$status" >"$RUNNER_TEMP/v7-reports/gradle-exit.txt"
-          if [ -d app/build/test-results/testDebugUnitTest ]; then
-            mkdir -p "$RUNNER_TEMP/v7-reports/scoped-app"
-            cp -a app/build/test-results/testDebugUnitTest/. "$RUNNER_TEMP/v7-reports/scoped-app/"
-          fi
-          python3 - <<'PYTEST'
-          import sys,os,json
-          from pathlib import Path
-          sys.path.insert(0,'ci')
-          from nde_junit_integrity import read_suite,identity_digest
-          root=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
-          seen=set()
-          for p in sorted((root/'scoped-app').glob('TEST-*.xml')):read_suite(p,seen)
-          actual=(len(seen),identity_digest(seen))
-          expected=(95, 'c16cafd896165e4f8e1df8353195aca750b9459e0df1e0e90a52039025a17bc0')
-          print('Scoped count/digest:',actual,'MATCH' if actual==expected else 'MISMATCH')
-          assert actual==expected
-          assert (root/'gradle-exit.txt').read_text().strip()=='0'
-          PYTEST
-      - name: Verify native measurements and captures from the scoped tests
-        id: capture
-        if: always() && steps.regression.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PYCAPTURE'
-          import os
-          from pathlib import Path
-          root=Path(os.environ['RUNNER_TEMP'])/'v7-reports/feedback-captures'
-          images=list(root.glob('*.png'))
-          assert len(images)==22,len(images)
-          assert all(p.stat().st_size>1000 for p in images)
-          print('22 native UI frames. Geometry assertions are in the scoped XML; whole visual/device acceptance remains open.')
-          PYCAPTURE
       - name: Verify direct PDF gate and run full functional regression
         id: full
-        if: steps.regression.outcome == 'success' && steps.capture.outcome == 'success'
+        if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
         shell: bash
         run: |
@@ -335,11 +289,16 @@ jobs:
           delta=json.loads(Path('docs/feedback-0.1.35-ui/EXPECTED_DELTA.json').read_text())
           assert delta['protected_count']==1834 and delta['new_count']==7 and delta['removed']==[]
           protected.ADDITIONS|={tuple(x) for x in delta['additions']}
+          media=json.loads(Path('docs/pre-apk036-media-faults-20261227/EXPECTED.json').read_text())
+          assert media['protected_count']==1841 and media['full_expected_count']==1855 and len(media['additions'])==14 and media['removed']==[]
+          added={tuple(x) for x in media['additions']}
+          assert len(added)==14 and not added.intersection(protected.ADDITIONS)
+          protected.ADDITIONS|=added
           root=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
           result=protected.verify(root)
-          assert sum(m['expected_count'] for m in result['modules'].values())==1841
+          assert sum(m['expected_count'] for m in result['modules'].values())==1855
           (root/'expected-safety-inventory.json').write_text(json.dumps(result)+'\n')
-          print('Protected1834 identities plus7 predeclared UI additions: MATCH')
+          print('Protected1834 identities plus7 UI and14 media additions: MATCH')
           PYINVENTORY
           inventory_status=$?
           if [ "$inventory_status" = 0 ]; then
@@ -370,8 +329,6 @@ jobs:
           echo "Frozen source verified; no APK generated."
           test "${{ steps.integrity.outcome }}" = success
           test "${{ steps.derived.outcome }}" = success
-          test "${{ steps.regression.outcome }}" = success
-          test "${{ steps.capture.outcome }}" = success
           test "${{ steps.full.outcome }}" = success
       - name: Encrypt detailed logs
         if: always()
@@ -416,7 +373,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feedback-035-ui-tests-only-no-apk
+          name: pre-apk036-combined-1855-encrypted-no-apk
           path: ${{ runner.temp }}/v7-report.cms
           compression-level: 0
           retention-days: 3
