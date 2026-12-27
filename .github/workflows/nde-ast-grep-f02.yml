@@ -1,4 +1,4 @@
-name: NDE P02 historical selector offline Git checkout retry
+name: NDE P03 minimal pure Kotlin JUnit verification
 on:
   push:
     branches:
@@ -12,36 +12,40 @@ concurrency:
   group: nde-isolated-verification-20261225
   cancel-in-progress: false
 jobs:
-  select:
+  leaf:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      SOURCE_SHA: 61efedbb8e08ebe4feea7b505783d2f945e79ef2
+    timeout-minutes: 15
     steps:
-      - name: Verify official Ariadne binary and offline sandbox
+      - name: Verify public Kotlin and existing JUnit dependencies
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          mkdir -p "$RUNNER_TEMP/nde-real-reports" "$RUNNER_TEMP/p02-home"
-          curl -fsSL --retry 2 -o "$RUNNER_TEMP/ariadne.jar" https://github.com/sazanami-lab/ariadne/releases/download/v0.4.0/ariadne-0.4.0-all.jar
-          echo "d87e8f08ae0a48513570c716fbe6f7dcbcdc6ff67e442c631658bc6d2eed64a9  $RUNNER_TEMP/ariadne.jar" | sha256sum -c -
-          test -x "$JAVA_HOME_21_X64/bin/java"
+          mkdir -p "$RUNNER_TEMP/p03-tools" "$RUNNER_TEMP/nde-real-reports" "$RUNNER_TEMP/p03-home" "$RUNNER_TEMP/p03-temp"
+          cd "$RUNNER_TEMP/p03-tools"
+          curl -fsSL --retry 2 -o kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.2.20/kotlin-compiler-2.2.20.zip
+          curl -fsSL --retry 2 -o junit.jar https://repo.maven.apache.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar
+          curl -fsSL --retry 2 -o hamcrest.jar https://repo.maven.apache.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar
+          echo '81f0264c9073b5cbbdb3ff8418cf2c5dac076879fc156fa1a6462f5a5acc4420  kotlin.zip' | sha256sum -c -
+          echo '8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3  junit.jar' | sha256sum -c -
+          echo '66fdef91e9739348df7a096aa384a5685f4e875584cce89386a7a47251c4d8e9  hamcrest.jar' | sha256sum -c -
+          unzip -q kotlin.zip
+          test -x "$JAVA_HOME_17_X64/bin/java"
           sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -c 'import os,socket; assert os.getuid()!=0; s=socket.socket(); s.settimeout(1); assert s.connect_ex(("1.1.1.1",443))!=0'
-          echo P02_OFFLINE_SANDBOX_PASS
-      - name: Check out exact private laboratory probe
+          echo P03_TOOL_PINS_OFFLINE_PASS
+      - name: Check out exact private leaf probe
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: baaa9490210aa25891c8c8901ccfc0e0cc14dfcf
+          ref: 1346307a86900a14cd26a6297ccfac52e56d4496
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
-            docs/research/nde-regression-protection-20261225/point-repair-p02/probe-ariadne.py
+            /docs/research/nde-regression-protection-20261225/point-repair-p03/probe-leaf.py
           sparse-checkout-cone-mode: false
           path: nde-research
-      - name: Check out exact historical source roots only
+      - name: Check out only exact two historical Kotlin files
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
@@ -53,50 +57,35 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.gitignore
-            /settings.gradle.kts
-            /build.gradle.kts
-            /app/build.gradle.kts
-            /app/src/main/java/
-            /app/src/test/java/
-            /app/src/androidTest/java/
-            /diagnostics/build.gradle.kts
-            /diagnostics/src/main/java/
-            /diagnostics/src/test/java/
-            /reminderdata/build.gradle.kts
-            /reminderdata/src/main/java/
-            /reminderdata/src/test/java/
+            /app/src/main/java/com/nezabudka/testharness/FinalHomeEntryGeometry.kt
+            /app/src/test/java/com/nezabudka/testharness/FinalImeMotionGeometryTest.kt
           path: nde-product
-      - name: Compare static selection with existing historical evidence
+      - name: Compile only isolated leaf and run unchanged JUnit tests
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          probe="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/point-repair-p02/probe-ariadne.py"
-          report="$RUNNER_TEMP/nde-real-reports/historical"
-          mkdir -p "$report"
-          test "$(git hash-object nde-product/.gitignore)" = "c5499a428b5d456e8abf0fc77a1be8cb8e87dfde"
-          test "$(git hash-object "$probe")" = "8bd12db746200d868ab38327dc577f4ccdcfe3da"
-          test "$(git -C nde-product rev-parse HEAD)" = "$SOURCE_SHA"
-          test -z "$(git -C nde-product status --porcelain=v1 --untracked-files=all)"
-          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/p02-home" /bin/sh -c 'set -e; git -C "$1" status --porcelain=v1 --untracked-files=all > "$2"; test ! -s "$2"' sh "$GITHUB_WORKSPACE/nde-product" "$report/offline-status.txt" 2>"$report/offline-status.stderr" || { echo P02_OFFLINE_GIT_BLOCKED; exit 1; }
-          echo P02_OFFLINE_GIT_PASS
+          probe="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/point-repair-p03/probe-leaf.py"
+          test "$(git hash-object "$probe")" = "49e53146be455eca9e114fed0f596730bf9e4358"
+          report="$RUNNER_TEMP/nde-real-reports"
           set +e
-          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/p02-home" P02_JAR="$RUNNER_TEMP/ariadne.jar" P02_JAVA="$JAVA_HOME_21_X64/bin/java" P02_REPORT="$report" /usr/bin/python3 -B "$probe" historical "$GITHUB_WORKSPACE/nde-product" >"$report/driver.log" 2>&1
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/p03-home" JAVA_HOME="$JAVA_HOME_17_X64" P03_TOOLS="$RUNNER_TEMP/p03-tools" P03_TEMP="$RUNNER_TEMP/p03-temp" P03_REPORT="$report" /usr/bin/python3 -B "$probe" "$GITHUB_WORKSPACE/nde-product" >"$report/driver.log" 2>&1
           rc=$?
           set -e
-          grep -E '^P02_(HISTORICAL_KNOWN [0-2] OF 2|HISTORICAL_REFERENCES [0-2] OF 2|HISTORICAL_OBSERVATION_COMPLETE|SELECTOR_NOT_ADMITTED|SELECTOR_RECALL_CONTROL_PASS|BLOCKED)$' "$report/driver.log" || true
+          grep -E '^P03_(REFERENCE_PASS|CAP_SHIFT_FAIL|PANEL_ONLY_PASS|LEAF_JUNIT_6_OUTCOMES|BLIND_SPOT_CONTROL_PASS|PASS|BLOCKED)$' "$report/driver.log" || true
           exit "$rc"
-      - name: Verify exact restored source and no app build
+      - name: Verify historical source restored and no app build
         if: always()
         shell: bash
         run: |
           set -euo pipefail
           if test -d nde-product/.git; then
-            test "$(git -C nde-product rev-parse HEAD)" = "$SOURCE_SHA"
+            test "$(git -C nde-product rev-parse HEAD)" = "61efedbb8e08ebe4feea7b505783d2f945e79ef2"
+            test "$(git hash-object nde-product/app/src/main/java/com/nezabudka/testharness/FinalHomeEntryGeometry.kt)" = "5a1aeada289a8090725f474afdb064b0c3604d9c"
+            test "$(git hash-object nde-product/app/src/test/java/com/nezabudka/testharness/FinalImeMotionGeometryTest.kt)" = "706992b2cd7dd88efa4ccf3bad7cd4bce63cb958"
             test -z "$(git -C nde-product status --porcelain=v1 --untracked-files=all)"
             test -z "$(find nde-product -type d -name build -print -quit)"
-            echo P02_ORIGINAL_UNCHANGED
-            echo P02_APP_BUILDS_0_TEST_RUNS_0
+            echo P03_ORIGINAL_UNCHANGED_APP_BUILDS_0
           fi
       - name: Encrypt private evidence
         if: always()
@@ -140,7 +129,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nde-p02-ariadne-retry-encrypted-evidence
+          name: nde-p03-leaf-encrypted-evidence
           path: ${{ runner.temp }}/nde-private.cms
           retention-days: 7
           if-no-files-found: error
