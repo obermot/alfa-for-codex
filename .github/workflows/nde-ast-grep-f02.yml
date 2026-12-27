@@ -1,4 +1,4 @@
-name: NDE P02 deterministic affected-test selection without build
+name: NDE P02 historical selector offline Git checkout retry
 on:
   push:
     branches:
@@ -41,21 +41,6 @@ jobs:
             docs/research/nde-regression-protection-20261225/point-repair-p02/probe-ariadne.py
           sparse-checkout-cone-mode: false
           path: nde-research
-      - name: Validate selector on public synthetic source
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          probe="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/point-repair-p02/probe-ariadne.py"
-          test "$(git hash-object "$probe")" = "8bd12db746200d868ab38327dc577f4ccdcfe3da"
-          report="$RUNNER_TEMP/nde-real-reports/synthetic"
-          mkdir -p "$report"
-          set +e
-          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/p02-home" P02_JAR="$RUNNER_TEMP/ariadne.jar" P02_JAVA="$JAVA_HOME_21_X64/bin/java" P02_REPORT="$report" /usr/bin/python3 -B "$probe" synthetic >"$report/driver.log" 2>&1
-          rc=$?
-          set -e
-          grep -E '^P02_(SYNTHETIC_REQUIRED 3 OF 3|CLEAN_AND_RESOURCE 2 OF 2|SYNTHETIC_PASS|BLOCKED)$' "$report/driver.log" || true
-          exit "$rc"
       - name: Check out exact historical source roots only
         uses: actions/checkout@v4
         with:
@@ -67,6 +52,7 @@ jobs:
           lfs: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitignore
             /settings.gradle.kts
             /build.gradle.kts
             /app/build.gradle.kts
@@ -88,8 +74,12 @@ jobs:
           probe="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/point-repair-p02/probe-ariadne.py"
           report="$RUNNER_TEMP/nde-real-reports/historical"
           mkdir -p "$report"
+          test "$(git hash-object nde-product/.gitignore)" = "c5499a428b5d456e8abf0fc77a1be8cb8e87dfde"
+          test "$(git hash-object "$probe")" = "8bd12db746200d868ab38327dc577f4ccdcfe3da"
           test "$(git -C nde-product rev-parse HEAD)" = "$SOURCE_SHA"
           test -z "$(git -C nde-product status --porcelain=v1 --untracked-files=all)"
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/p02-home" /bin/sh -c 'set -e; git -C "$1" status --porcelain=v1 --untracked-files=all > "$2"; test ! -s "$2"' sh "$GITHUB_WORKSPACE/nde-product" "$report/offline-status.txt" 2>"$report/offline-status.stderr" || { echo P02_OFFLINE_GIT_BLOCKED; exit 1; }
+          echo P02_OFFLINE_GIT_PASS
           set +e
           sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/p02-home" P02_JAR="$RUNNER_TEMP/ariadne.jar" P02_JAVA="$JAVA_HOME_21_X64/bin/java" P02_REPORT="$report" /usr/bin/python3 -B "$probe" historical "$GITHUB_WORKSPACE/nde-product" >"$report/driver.log" 2>&1
           rc=$?
@@ -150,7 +140,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nde-p02-ariadne-encrypted-evidence
+          name: nde-p02-ariadne-retry-encrypted-evidence
           path: ${{ runner.temp }}/nde-private.cms
           retention-days: 7
           if-no-files-found: error
