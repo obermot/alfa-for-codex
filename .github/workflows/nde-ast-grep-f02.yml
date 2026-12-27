@@ -1,4 +1,4 @@
-name: NDE F03 simultaneous faults and changed context
+name: NDE P02 deterministic affected-test selection without build
 on:
   push:
     branches:
@@ -8,169 +8,55 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 concurrency:
   group: nde-isolated-verification-20261225
   cancel-in-progress: false
 jobs:
-  verify:
+  select:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 20
     env:
       SOURCE_SHA: 61efedbb8e08ebe4feea7b505783d2f945e79ef2
     steps:
-      - name: Restore pinned public dependency seed
-        id: publicseed
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: '17591536841'
-          run-id: '51162031439'
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/v7-public-seed
-          merge-multiple: true
-      - name: Independently verify public seed before private checkout
+      - name: Verify official Ariadne binary and offline sandbox
         shell: bash
-        env:
-          SEED_DOWNLOAD: ${{ steps.publicseed.outcome }}
         run: |
           set -euo pipefail
           umask 077
-          mkdir -p "$RUNNER_TEMP/v7-reports"
-          if [ "$SEED_DOWNLOAD" != success ]; then
-            printf '%s\n' 'CACHE_NOT_USED: pinned artifact unavailable; ordinary Gradle resolution.' >"$RUNNER_TEMP/v7-reports/public-cache-verification.txt"
-            exit 0
-          fi
-          python3 - <<'PY'
-          import concurrent.futures, hashlib, os, re, tarfile, urllib.request
-          from pathlib import Path, PurePosixPath
-          temp=Path(os.environ["RUNNER_TEMP"])
-          seed=temp/"v7-public-seed"
-          report=temp/"v7-reports/public-cache-verification.txt"
-          def digest(data): return hashlib.sha256(data).hexdigest()
-          package={
-              "modules-2.tar.gz":"11fbeab9dfb5db928d51e6acc2a624ef9e44027d08691affec479e203524c74a",
-              "seed-manifest.sha256":"8cb8d726b916a284b9bee8ba8c5af34684334b45e94f6fe13900d79088eca6de",
-              "verification-metadata.xml":"d21bf7f4cae20ef248a20c78b991b9e425c4eb57f8e7ae718afc925b757cb4a5"}
-          def require(condition, message):
-              if not condition: raise RuntimeError(message)
-          for name, sha in package.items():
-              require(digest((seed/name).read_bytes())==sha,"Pinned seed package integrity mismatch: "+name)
-          manifest={}
-          for line in (seed/"seed-manifest.sha256").read_text().splitlines():
-              sha, path=line.split("  ",1)
-              require(re.fullmatch(r"[a-f0-9]{64}",sha) and path not in manifest,"Invalid manifest")
-              manifest[path]=sha
-          files={}
-          maven={}
-          with tarfile.open(seed/"modules-2.tar.gz","r:gz") as tar:
-              seen=set()
-              for member in tar.getmembers():
-                  path=PurePosixPath(member.name)
-                  require(path.parts and path.parts[0]=="modules-2" and not path.is_absolute() and ".." not in path.parts and (member.isfile() or member.isdir()),"Unsafe cache member")
-                  require(str(path) not in seen,"Duplicate cache member")
-                  seen.add(str(path))
-                  if not member.isfile(): continue
-                  data=tar.extractfile(member).read()
-                  require(str(path) in manifest and digest(data)==manifest[str(path)],"Seed member hash mismatch")
-                  files[str(path)]=data
-                  if len(path.parts)>1 and path.parts[1]=="files-2.1":
-                      require(len(path.parts)==7,"Unexpected Maven cache path")
-                      _,_,group,artifact,version,sha1,name=path.parts
-                      require(all(re.fullmatch(r"[a-zA-Z0-9._-]+",part) for part in (group,artifact,version,name)),"Invalid Maven coordinate")
-                      require(re.fullmatch(r"[0-9a-f]{1,40}",sha1) and hashlib.sha1(data).hexdigest()==sha1.zfill(40),"Maven cache address mismatch")
-                      rel="/".join([group.replace(".","/"),artifact,version,name])
-                      require(rel not in maven,"Duplicate Maven coordinate")
-                      maven[rel]=digest(data)
-              require(set(files)==set(manifest) and len(maven)==14,"Incomplete or unexpected seed scope")
-              require(maven.get("com/google/devtools/ksp/symbol-processing-gradle-plugin/2.2.20-2.0.3/symbol-processing-gradle-plugin-2.2.20-2.0.3.pom")=="01ee51f4999287f01faf38c80d81f9968462f77f8770c7faaec916784386cbf3","POM does not match prior private evidence")
-              roots=("https://maven-central.storage-download.googleapis.com/maven2/","https://repo.maven.apache.org/maven2/")
-              def verify(item):
-                  rel, expected=item
-                  # A missing checksum sidecar does not mean an artifact is missing.
-                  # Independently fetch its original bytes from the same official
-                  # Maven roots and hash them. Never admit unverifiable bytes.
-                  for root in roots:
-                      try:
-                          with urllib.request.urlopen(root+rel+".sha256", timeout=12) as response:
-                              value=response.read(512).decode("ascii").strip().split()
-                          if not value or not re.fullmatch(r"[a-fA-F0-9]{64}",value[0]): continue
-                          if value[0].lower()!=expected:
-                              return ("MISMATCH",rel,root+" (sidecar)")
-                          return ("MATCH",rel,root+" (sidecar)")
-                      except (OSError, ValueError, UnicodeError): continue
-                  for root in roots:
-                      try:
-                          with urllib.request.urlopen(root+rel, timeout=20) as response:
-                              # Seed contains only the fixed 14 small Maven artifacts.
-                              # Bound the independent fetch; no unbounded download.
-                              data=response.read(16*1024*1024+1)
-                          if len(data)>16*1024*1024: continue
-                          if digest(data)!=expected:
-                              return ("MISMATCH",rel,root+" (artifact bytes)")
-                          return ("MATCH",rel,root+" (artifact bytes)")
-                      except (OSError, ValueError, UnicodeError): continue
-                  return ("UNAVAILABLE",rel,"no independently obtained SHA256 or artifact bytes")
-              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                  results=list(pool.map(verify,sorted(maven.items())))
-              report.write_text("\n".join(" ".join(x) for x in results)+"\n")
-              require(not any(x[0]=="MISMATCH" for x in results),"Independent checksum mismatch: seed rejected")
-              if not all(x[0]=="MATCH" for x in results):
-                  with report.open("a") as out: out.write("CACHE_NOT_USED: independent provenance incomplete; ordinary Gradle resolution.\n")
-                  print("Public seed not admitted; ordinary pinned Gradle resolution.")
-              else:
-                  root=temp/"v7-public-ro"
-                  root.mkdir()
-                  tar.extractall(root,filter="data")
-                  for f in root.rglob("*"):
-                      if f.is_file(): f.chmod(0o444)
-                  for d in sorted((p for p in root.rglob("*") if p.is_dir()),key=lambda p:len(p.parts),reverse=True): d.chmod(0o555)
-                  root.chmod(0o555)
-                  with open(os.environ["GITHUB_ENV"],"a") as env: env.write("GRADLE_RO_DEP_CACHE="+str(root)+"\n")
-                  with report.open("a") as out: out.write("CACHE_ADMITTED: 14/14 independent SHA256 matches; read-only seed. Full Android resolution still unproven.\n")
-                  print("Pinned public seed admitted read-only.")
-          PY
-      - name: Verify pinned public ast-grep archive before private checkout
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 2 -o sg.zip https://github.com/ast-grep/ast-grep/releases/download/0.51.4/app-x86_64-unknown-linux-gnu.zip
-          echo 'd45e3e09868fe7feda84a8d3ea507529c651b5a251e4a39b628a4030180b02e1  sg.zip' | sha256sum -c -
-          mkdir f02-sg
-          unzip -q sg.zip -d f02-sg
-          sg="$(find "$RUNNER_TEMP/f02-sg" -type f -name ast-grep -print -quit)"
-          test -n "$sg" || sg="$(find "$RUNNER_TEMP/f02-sg" -type f -name sg -print -quit)"
-          test -n "$sg"
-          chmod +x "$sg"
-          test "$("$sg" --version)" = "ast-grep 0.51.4"
-          echo "F02_SG=$sg" >> "$GITHUB_ENV"
-          echo "F02_REAL_TOOL_PIN_PASS"
-      - name: Check out exact private laboratory probes
+          mkdir -p "$RUNNER_TEMP/nde-real-reports" "$RUNNER_TEMP/p02-home"
+          curl -fsSL --retry 2 -o "$RUNNER_TEMP/ariadne.jar" https://github.com/sazanami-lab/ariadne/releases/download/v0.4.0/ariadne-0.4.0-all.jar
+          echo "d87e8f08ae0a48513570c716fbe6f7dcbcdc6ff67e442c631658bc6d2eed64a9  $RUNNER_TEMP/ariadne.jar" | sha256sum -c -
+          test -x "$JAVA_HOME_21_X64/bin/java"
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -c 'import os,socket; assert os.getuid()!=0; s=socket.socket(); s.settimeout(1); assert s.connect_ex(("1.1.1.1",443))!=0'
+          echo P02_OFFLINE_SANDBOX_PASS
+      - name: Check out exact private laboratory probe
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: 63348203c512dadd468e923a288ffa153bee80ec
+          ref: baaa9490210aa25891c8c8901ccfc0e0cc14dfcf
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
-          path: nde-research
           fetch-depth: 1
-      - name: Admit r4 with unchanged experience reader
+          sparse-checkout: |
+            docs/research/nde-regression-protection-20261225/point-repair-p02/probe-ariadne.py
+          sparse-checkout-cone-mode: false
+          path: nde-research
+      - name: Validate selector on public synthetic source
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          mkdir -p "$RUNNER_TEMP/nde-real-reports"
-          root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
-          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "63348203c512dadd468e923a288ffa153bee80ec"
-          test "$(git hash-object "$root/recipe-registry/experience.py")" = "c52bf472b0bb9092b80c75041368994983c05030"
-          test "$(git hash-object "$root/recipe-registry/test_experience.py")" = "96be9da0bbeb528593a728237d2629e9ff5359c8"
-          test "$(git hash-object "$root/functional-context-f03/verify-r4.py")" = "cfd1d62c016c5b02d7bb15267629090b7bd6fa10"
-          python3 -B "$root/recipe-registry/test_experience.py" >"$RUNNER_TEMP/nde-real-reports/r4-tests.log" 2>&1 || { echo F03_R4_TESTS_BLOCKED; exit 1; }
-          echo F03_R4_TESTS_PASS
-          python3 -B "$root/functional-context-f03/verify-r4.py" >"$RUNNER_TEMP/nde-real-reports/r4.log" 2>&1 || { echo F03_R4_BLOCKED; exit 1; }
-          grep -E '^F03_R4_(ENTRIES 7 OF 7|UNCHANGED 6 OF 6|AUTHORITY_NONE|PASS)$' "$RUNNER_TEMP/nde-real-reports/r4.log"
-      - name: Check out exact private revision
+          probe="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/point-repair-p02/probe-ariadne.py"
+          test "$(git hash-object "$probe")" = "8bd12db746200d868ab38327dc577f4ccdcfe3da"
+          report="$RUNNER_TEMP/nde-real-reports/synthetic"
+          mkdir -p "$report"
+          set +e
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/p02-home" P02_JAR="$RUNNER_TEMP/ariadne.jar" P02_JAVA="$JAVA_HOME_21_X64/bin/java" P02_REPORT="$report" /usr/bin/python3 -B "$probe" synthetic >"$report/driver.log" 2>&1
+          rc=$?
+          set -e
+          grep -E '^P02_(SYNTHETIC_REQUIRED 3 OF 3|CLEAN_AND_RESOURCE 2 OF 2|SYNTHETIC_PASS|BLOCKED)$' "$report/driver.log" || true
+          exit "$rc"
+      - name: Check out exact historical source roots only
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
@@ -178,115 +64,50 @@ jobs:
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
+          lfs: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /settings.gradle.kts
+            /build.gradle.kts
+            /app/build.gradle.kts
+            /app/src/main/java/
+            /app/src/test/java/
+            /app/src/androidTest/java/
+            /diagnostics/build.gradle.kts
+            /diagnostics/src/main/java/
+            /diagnostics/src/test/java/
+            /reminderdata/build.gradle.kts
+            /reminderdata/src/main/java/
+            /reminderdata/src/test/java/
           path: nde-product
-      - name: Prepare isolated toolchain
-        shell: bash
-        working-directory: nde-product
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/v7-reports"
-          (
-            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-            test -n "${JAVA_HOME_17_X64:-}"
-            test -x "$JAVA_HOME_17_X64/bin/java"
-            export JAVA_HOME="$JAVA_HOME_17_X64"
-            export PATH="$JAVA_HOME/bin:$PATH"
-            java -version
-            test -d "$ANDROID_HOME"
-            if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
-              "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
-            fi
-            cd "$RUNNER_TEMP"
-            curl --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
-            curl --fail --silent --show-error --location --retry 2 -o gradle-8.13-bin.zip.sha256 https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256
-            printf '%s  gradle-8.13-bin.zip\n' "$(cat gradle-8.13-bin.zip.sha256)" | sha256sum --check
-            unzip -q gradle-8.13-bin.zip
-            "$RUNNER_TEMP/gradle-8.13/bin/gradle" --version
-          ) >"$RUNNER_TEMP/v7-reports/toolchain.log" 2>&1 || { echo "Toolchain preparation failed; see encrypted report."; exit 1; }
-          echo "GRADLE_USER_HOME=$RUNNER_TEMP/v7-gradle-home" >> "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
-          echo "Toolchain preparation completed."
-      - name: Configure the unchanged pinned KSP implementation
-        id: ksp
+      - name: Compare static selection with existing historical evidence
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          # Resolve the exact implementation once via Gradle, using original repositories.
-          # No redundant mandatory online POM probe; cache is admitted independently above.
-          cat >"$RUNNER_TEMP/v7-ksp.init.gradle" <<'GRADLE'
-          gradle.beforeSettings { settings ->
-              settings.pluginManagement.resolutionStrategy.eachPlugin {
-                  if (requested.id.id == 'com.google.devtools.ksp' && requested.version == '2.2.20-2.0.3') {
-                      useModule('com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.20-2.0.3')
-                  }
-              }
-          }
-          // Only the two pinned Robolectric SDKs and the demonstrated 429 native test artifact use the official Maven Central mirror.
-          // All other dependency resolution remains unchanged.
-          gradle.settingsEvaluated { settings ->
-              settings.dependencyResolutionManagement.repositories {
-                  exclusiveContent {
-                      forRepository {
-                          maven {
-                              name = 'PinnedRobolectricCentralMirror'
-                              url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
-                          }
-                      }
-                      filter {
-                          includeVersion('org.robolectric', 'android-all-instrumented', '9-robolectric-4913185-2-i7')
-                          includeVersion('org.robolectric', 'android-all-instrumented', '15-robolectric-12650502-i7')
-                          includeVersion('org.robolectric', 'nativeruntime-dist-compat', '1.0.16')
-                      }
-                  }
-              }
-          }
-          // Use the same Gradle-resolved SDK files for app and reminderdata. No separate
-          // Maven downloads from the Robolectric test workers, no runtime dependency changes.
-          gradle.projectsEvaluated {
-              def app = gradle.rootProject.project(':app')
-              def data = gradle.rootProject.project(':reminderdata')
-              data.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
-                  dependsOn(app.tasks.named('prepareRobolectricSdks'))
-                  systemProperty('robolectric.offline', 'true')
-                  systemProperty('robolectric.dependency.dir', app.layout.buildDirectory.dir('robolectric-sdk').get().asFile.absolutePath)
-              }
-          }
-          GRADLE
-          echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Verify simultaneous known failures in changed context
-        shell: bash
-        working-directory: nde-product
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/nde-real-reports"
-          root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225"
-          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "63348203c512dadd468e923a288ffa153bee80ec"
-          test "$(git hash-object "$root/functional-reuse-f02/probe-bridge.py")" = "aeb1a996fa8494939cc7e8aacc7d79f922dfcbfa"
-          test "$(git hash-object "$root/functional-reuse-f02/probe-real-candidates.py")" = "1d65f18217ce885c82eec9d0f0542ba8adbeb91b"
-          test "$(git hash-object "$root/functional-reuse-f02/RESULT_REAL_CANDIDATES.json")" = "d640d27e49db75a1988605d015f4b691023a99e6"
-          test "$(git hash-object "$root/functional-context-f03/probe-context.py")" = "0aec020cdb38dd2eb987770b0945d5c6946c700d"
-          python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1],encoding="utf-8").read())' "$root/functional-context-f03/probe-context.py"
+          probe="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/point-repair-p02/probe-ariadne.py"
+          report="$RUNNER_TEMP/nde-real-reports/historical"
+          mkdir -p "$report"
+          test "$(git -C nde-product rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git -C nde-product status --porcelain=v1 --untracked-files=all)"
           set +e
-          python3 -B "$root/functional-context-f03/probe-context.py" >"$RUNNER_TEMP/nde-real-reports/context-driver.log" 2>&1
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/p02-home" P02_JAR="$RUNNER_TEMP/ariadne.jar" P02_JAVA="$JAVA_HOME_21_X64/bin/java" P02_REPORT="$report" /usr/bin/python3 -B "$probe" historical "$GITHUB_WORKSPACE/nde-product" >"$report/driver.log" 2>&1
           rc=$?
           set -e
-          grep -E '^(F03_STRUCTURAL_CONTROLS_PASS|F03_REFERENCE_TESTS 7 OF 7|F03_COMBINED_FAILURES 2 OF 2|F03_PARTIAL_REMAINING 1 OF 1|F03_PROTECTED_DECOYS 2 OF 2|F03_REVIEW_TESTS 7 OF 7|F03_REVIEW_EXPORT_PASS|F03_CONTEXT_PASS|F03_CONTEXT_BLOCKED)$' "$RUNNER_TEMP/nde-real-reports/context-driver.log" || true
+          grep -E '^P02_(HISTORICAL_KNOWN [0-2] OF 2|HISTORICAL_REFERENCES [0-2] OF 2|HISTORICAL_OBSERVATION_COMPLETE|SELECTOR_NOT_ADMITTED|SELECTOR_RECALL_CONTROL_PASS|BLOCKED)$' "$report/driver.log" || true
           exit "$rc"
-      - name: Verify no APK and original checkout restored
+      - name: Verify exact restored source and no app build
         if: always()
         shell: bash
         run: |
           set -euo pipefail
-          test -d nde-product/.git
-          test "$(git -C nde-product rev-parse HEAD)" = "$SOURCE_SHA"
-          test -z "$(git -C nde-product status --porcelain=v1 --untracked-files=all)"
-          test -z "$(find nde-product -path '*/build/outputs/apk/*' -type f -name '*.apk' -print -quit)"
-          echo "Frozen original tracked checkout; no APK output."
+          if test -d nde-product/.git; then
+            test "$(git -C nde-product rev-parse HEAD)" = "$SOURCE_SHA"
+            test -z "$(git -C nde-product status --porcelain=v1 --untracked-files=all)"
+            test -z "$(find nde-product -type d -name build -print -quit)"
+            echo P02_ORIGINAL_UNCHANGED
+            echo P02_APP_BUILDS_0_TEST_RUNS_0
+          fi
       - name: Encrypt private evidence
         if: always()
         shell: bash
@@ -329,7 +150,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nde-f03-context-encrypted-evidence
+          name: nde-p02-ariadne-encrypted-evidence
           path: ${{ runner.temp }}/nde-private.cms
           retention-days: 7
           if-no-files-found: error
