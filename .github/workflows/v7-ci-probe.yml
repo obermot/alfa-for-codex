@@ -1,4 +1,4 @@
-name: Diagnostic 037 repair scoped checks - NO APK
+name: Diagnostic 037 repair baseline scoped full - NO APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SOURCE_SHA: 518cfb658e24e7f33619c04a7b23dbbd4d37fb0f
+      SOURCE_SHA: 4efad8e0885381231f293f9c4b62b1656ee91eb0
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 518cfb658e24e7f33619c04a7b23dbbd4d37fb0f
+          ref: 4efad8e0885381231f293f9c4b62b1656ee91eb0
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -214,6 +214,15 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
+      - name: Read exact two-file URL baseline in separate checkout
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/nezabudka-for-codex
+          ref: 1fbd85ac3cfb8609d5c08fc0e0849767fb0de23b
+          path: _baseline
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
       - name: Execute exact scoped tests and verify every identity
         shell: bash
         run: |
@@ -221,47 +230,103 @@ jobs:
           umask 077
           python3 - <<'VERIFY'
           from pathlib import Path
-          import hashlib, json, os, shutil, subprocess, sys
+          import hashlib,json,os,shutil,subprocess,sys,re
           sys.path.insert(0,'ci')
-          from nde_junit_integrity import read_suite, identity_digest
-          reports=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
+          from nde_junit_integrity import read_suite,identity_digest
+          reports=Path(os.environ['RUNNER_TEMP'])/'v7-reports';reports.mkdir(exist_ok=True)
           spec=json.loads(Path('docs/diagnostic-repair-037/EXPECTED.json').read_text())
+          source=os.environ['SOURCE_SHA']
+          summary=dict(source=source,passed=False,full_status='NOT_RUN',negative_status='NOT_RUN',scoped_status='NOT_RUN')
           def fingerprint():
               paths=subprocess.check_output(['git','ls-files','-z','app/src','reminderdata/src','diagnostics/src','ci','settings.gradle.kts','build.gradle.kts','gradle.properties','app/build.gradle.kts']).decode().split('\0')
               return hashlib.sha256(json.dumps([(p,hashlib.sha256(Path(p).read_bytes()).hexdigest()) for p in sorted(filter(None,paths))],separators=(',',':')).encode()).hexdigest()
-          before=fingerprint()
-          assert subprocess.check_output(['git','rev-parse','HEAD']).decode().strip()==os.environ['SOURCE_SHA']
-          command=['gradle','--daemon','--build-cache','--console=plain','--max-workers=2','--init-script',os.environ['RUNNER_TEMP']+'/v7-ksp.init.gradle',':app:testDebugUnitTest']
-          for name in spec['filters']: command+=['--tests',name]
-          with (reports/'scoped-gradle.log').open('w') as log:
-              result=subprocess.run(command,stdout=log,stderr=subprocess.STDOUT)
-          after=fingerprint()
-          seen=set();counts=dict(tests=0,failures=0,errors=0,skipped=0)
-          for path in sorted(Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')):
-              _,row=read_suite(path,seen)
-              for k in counts: counts[k]+=row[k]
-              target=reports/'app';target.mkdir(exist_ok=True);shutil.copy2(path,target/path.name)
-          # Publish only ordinal and fixed failure classification, not private identities or messages.
-          import xml.etree.ElementTree as ET
-          ordinals={tuple(pair):i+1 for i,pair in enumerate(spec['identities'])}
-          for path in sorted(Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')):
-              for case in ET.parse(path).getroot().findall('testcase'):
-                  failure=case.find('failure')
-                  if failure is None: failure=case.find('error')
-                  if failure is None: continue
-                  message=failure.get('message','')
-                  codes={'BACKUP_MEDIA_UNSUPPORTED':'URL_BACKUP_REJECTED','RESTORE_MISSING_ROWS_VERIFIED':'URL_RESTORE_UNCONFIRMED','Empty caret must have positive height':'CURSOR_ZERO','Empty and filled cursor layout height':'CURSOR_HEIGHT','Empty and filled cursor layout vertical centre':'CURSOR_CENTER','header arrow axis':'MELODY_AXIS'}
-                  code=next((code for prefix,code in codes.items() if prefix in message),'OTHER')
-                  print('FAILED_ORDINAL',ordinals.get((case.get('classname'),case.get('name')),0),code)
-          expected=set(map(tuple,spec['identities']))
-          match=seen==expected and len(seen)==spec['modules']['app']['expected_count'] and identity_digest(seen)==identity_digest(expected)
-          no_apk=not any(Path('.').glob('**/build/outputs/**/*.apk'))
-          summary=dict(source=os.environ['SOURCE_SHA'],gradle_exit=result.returncode,counts=counts,identity_match=match,identity_sha256=identity_digest(seen),fingerprint_before=before,fingerprint_after=after,no_apk=no_apk)
-          summary['passed']=result.returncode==0 and match and counts['failures']==counts['errors']==counts['skipped']==0 and before==after and no_apk
-          (reports/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
-          Path(os.environ['RUNNER_TEMP'],'feedback037-summary.json').write_text(json.dumps(summary,indent=2)+'\n')
-          print(json.dumps(summary))
-          assert summary['passed'],'SCOPED_VERIFICATION_FAILED'
+          def compiler_locators(log):
+              files=sorted(subprocess.check_output(['git','ls-files']).decode().splitlines());index={str(Path(p).resolve()):i+1 for i,p in enumerate(files)}
+              for line in log.read_text(errors='replace').splitlines():
+                  m=re.search(r'e: (?:file://)?(.+?\.kt):(\d+):(\d+) (.*)',line)
+                  if not m:continue
+                  code=next((code for text,code in [('Cannot access','VISIBILITY'),('Unresolved reference','UNRESOLVED'),('type mismatch','TYPE_MISMATCH'),('Syntax error','SYNTAX'),('Return type','RETURN_TYPE')] if text.lower() in m[4].lower()),'OTHER')
+                  print('COMPILER_LOCATOR',index.get(m[1],0),m[2],code)
+          def execute(label,targets,filters=()):
+              command=['gradle','--daemon','--build-cache','--console=plain','--max-workers=2','--init-script',os.environ['RUNNER_TEMP']+'/v7-ksp.init.gradle']+targets
+              for name in filters:command+=['--tests',name]
+              log=reports/(label+'-gradle.log')
+              with log.open('w') as out:result=subprocess.run(command,stdout=out,stderr=subprocess.STDOUT)
+              if result.returncode:compiler_locators(log)
+              return result.returncode
+
+          def collect(module,label):
+              target=reports/(label+'-'+module);target.mkdir(exist_ok=True)
+              seen=set();counts=dict(tests=0,failures=0,errors=0,skipped=0)
+              for path in sorted(Path(module+'/build/test-results/testDebugUnitTest').glob('TEST-*.xml')):
+                  _,row=read_suite(path,seen)
+                  for k in counts:counts[k]+=row[k]
+                  shutil.copy2(path,target/path.name)
+              return seen,counts
+          try:
+              assert subprocess.check_output(['git','rev-parse','HEAD']).decode().strip()==source
+              before=fingerprint();summary['fingerprint_before']=before
+              # Revert exactly the two URL-handling files, keeping all test inputs unchanged.
+              pair=['diagnostics/src/main/java/com/nezabudka/testharness/DiagnosticBackups.kt','diagnostics/src/main/java/com/nezabudka/diagnostics/DiagnosticRestore.kt']
+              candidate={p:Path(p).read_bytes() for p in pair}
+              assert subprocess.check_output(['git','-C','_baseline','rev-parse','HEAD']).decode().strip()=='1fbd85ac3cfb8609d5c08fc0e0849767fb0de23b'
+              try:
+                  for p in pair:Path(p).write_bytes(Path('_baseline',p).read_bytes())
+                  neg_before=fingerprint()
+                  negative_filters=['com.nezabudka.testharness.DiagnosticRepair037AcceptanceTest.'+n for n in ['manualAndAutomaticArchivesContainExactRecordsSettingsLinksAndMedia','verifiedUrlArchiveRestoresReferenceWithoutMediaOrDuplicateInsertion']]
+                  negative_exit=execute('negative-url',[':app:testDebugUnitTest'],negative_filters)
+                  seen,counts=collect('app','negative-url')
+                  expected={tuple(f.rsplit('.',1)) for f in negative_filters}
+                  neg_match=seen==expected
+                  assert neg_before==fingerprint()
+                  summary['negative_url']=dict(gradle_exit=negative_exit,counts=counts,identity_match=neg_match,fingerprint=neg_before,scope='TWO_ORIGINAL_URL_FILES_NOT_WHOLE_APP_BASELINE')
+                  print('NEGATIVE_URL',json.dumps(summary['negative_url']))
+                  assert negative_exit!=0 and neg_match and counts==dict(tests=2,failures=2,errors=0,skipped=0),'NEGATIVE_URL_NOT_REPRODUCED'
+                  summary['negative_status']='EXPECTED_FAIL_VERIFIED'
+              finally:
+                  for p,content in candidate.items():Path(p).write_bytes(content)
+              assert fingerprint()==before,'CANDIDATE_NOT_RESTORED'
+              scoped_exit=execute('scoped',[':app:testDebugUnitTest'],spec['filters'])
+              seen,counts=collect('app','scoped')
+              expected=set(map(tuple,spec['identities']))
+              match=seen==expected and len(seen)==spec['modules']['app']['expected_count'] and identity_digest(seen)==spec['modules']['app']['expected_sha256']
+              summary['scoped']=dict(gradle_exit=scoped_exit,counts=counts,identity_match=match,identity_sha256=identity_digest(seen))
+              print('SCOPED',json.dumps(summary['scoped']))
+              import xml.etree.ElementTree as ET
+              ordinals={tuple(pair):i+1 for i,pair in enumerate(spec['identities'])}
+              for p in (reports/'scoped-app').glob('TEST-*.xml'):
+                  for case in ET.parse(p).getroot().findall('testcase'):
+                      failure=case.find('failure')
+                      if failure is None:failure=case.find('error')
+                      if failure is None:continue
+                      print('FAILED_ORDINAL',ordinals.get((case.get('classname'),case.get('name')),0))
+              assert scoped_exit==0 and match and counts['failures']==counts['errors']==counts['skipped']==0,'SCOPED_FAILED'
+              summary['scoped_status']='PASS'
+              full_exit=execute('full',[':app:testDebugUnitTest',':diagnostics:testDebugUnitTest',':reminderdata:testDebugUnitTest',':app:lintDebug'])
+              full={}
+              for module in ['app','diagnostics','reminderdata']:
+                  seen,counts=collect(module,'full');e=spec['full_modules'][module]
+                  full[module]=dict(counts=counts,identity_match=len(seen)==e['expected_count'] and identity_digest(seen)==e['expected_sha256'],identity_sha256=identity_digest(seen))
+              summary['full']=full;summary['full_gradle_exit']=full_exit
+              inventory=reports/'full-expected.json';inventory.write_text(json.dumps(dict(modules=spec['full_modules'])))
+              verify=subprocess.run(['python3','ci/v7_regression_diagnostics.py','--reports',str(reports),'--gradle-exit',str(full_exit),'--expected-inventory',str(inventory)])
+              for path in Path('app/build/reports').glob('lint-results-debug.*'):shutil.copy2(path,reports/path.name)
+              summary['full_status']='PASS' if full_exit==0 and verify.returncode==0 else 'FAIL'
+              static={}
+              for name,command in [('system_impact',['python3','ci/system_impact_audit.py']),('icu',['python3','ci/ui_regex_icu_check.py']),('work_base',['python3','ci/work_base_check.py','--structure-only'])]:
+                  with (reports/(name+'.log')).open('w') as out:code=subprocess.run(command,stdout=out,stderr=subprocess.STDOUT).returncode
+                  static[name]=code
+              summary['static']=static
+              assert summary['full_status']=='PASS' and all(code==0 for code in static.values()),'FULL_OR_STATIC_FAILED'
+              summary['passed']=True
+          finally:
+              summary['fingerprint_after']=fingerprint()
+              summary['no_apk']=not any(Path('.').glob('**/build/outputs/**/*.apk'))
+              summary['passed']=summary['passed'] and summary['no_apk'] and summary.get('fingerprint_before')==summary['fingerprint_after']
+              (reports/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+              Path(os.environ['RUNNER_TEMP'],'feedback037-summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+              print('FINAL_SUMMARY',json.dumps(summary))
+          assert summary['passed'],'REPAIR_VERIFICATION_FAILED'
           VERIFY
       - name: Upload nonprivate identity and source summary
         if: always()
