@@ -1,4 +1,4 @@
-name: NDE actual melody disclosure pilot - no APK
+name: NDE current release absolute tagged observation - no APK
 on:
   push:
     branches:
@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      SOURCE_SHA: e8e35df57a3f57ac01849016980b9305a5e0d644
+      SOURCE_SHA: 72044faa2c73a854be374644545dc59fad4fd0b0
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -130,19 +130,11 @@ jobs:
                   with report.open("a") as out: out.write("CACHE_ADMITTED: 14/14 independent SHA256 matches; read-only seed. Full Android resolution still unproven.\n")
                   print("Pinned public seed admitted read-only.")
           PY
-      - name: Prepare pinned PDF measurement tools before private checkout
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/v7-reports"
-          python3 -m venv "$RUNNER_TEMP/g07-env"
-          "$RUNNER_TEMP/g07-env/bin/pip" install --disable-pip-version-check --only-binary=:all: --no-deps --index-url https://pypi.org/simple PyMuPDF==1.26.7 pypdfium2==5.8.0 numpy==2.3.5 Pillow==12.3.0 >"$RUNNER_TEMP/v7-reports/pdf-install.log" 2>&1 || { echo "Pinned public dependencies unavailable"; exit 1; }
       - name: Check out exact private laboratory probes
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: fd419943e43833eb4debe3c0a72b01ba81acaa2f
+          ref: e557a11f770173e2cd415499f0439cf995f22be0
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-research
@@ -154,7 +146,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: e8e35df57a3f57ac01849016980b9305a5e0d644
+          ref: 72044faa2c73a854be374644545dc59fad4fd0b0
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -237,21 +229,26 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Observe one real disclosure cycle and hidden tap
+      - name: Observe one current release tagged disclosure cycle
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           mkdir -p "$RUNNER_TEMP/nde-real-reports"
           root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/discovery-gap-20261228"
-          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "fd419943e43833eb4debe3c0a72b01ba81acaa2f"
-          test "$(git hash-object "$root/run-melody-pilot.py")" = "50cb93e95ddd6434a97107848d395e60349b011e"
-          test "$(git hash-object "$root/NdeMelodyDisclosurePilotTest.kt")" = "a80bf79beda2f3166c31e5fb2f85af0b2825b491"
+          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "e557a11f770173e2cd415499f0439cf995f22be0"
+          test "$(git hash-object "$root/run-absolute-observation.py")" = "78741b728e5ce29c69ebf0e2c21c2a5c41aaa340"
+          test "$(git hash-object "$root/NdeAbsoluteDisclosureObservationTest.kt")" = "c9ce018a9d29c551adfa25a43dcd293886e10233"
+          test "$(git hash-object "$root/absolute-reference.json")" = "77851fdf4cfc55ed8279c330b428a008c711d3eb"
+          test "$(git hash-object "$root/discovery_pipeline.py")" = "2f3bdd75dc8fd8fab980f9c9c6b94f9fc36f2a0f"
+          test "$(git hash-object "$root/revision_gate.py")" = "944ae1dcbbb5e2dccf4323ef1651e9fe5aebd10a"
+          test "$(git hash-object "$root/coverage_gate.py")" = "cfdc4dc36b123568c14c8ebbbedcde1011fae123"
+          test "$(git hash-object "$root/geometry_bridge.py")" = "f6626fdaad3f5509be5f749251c0be69ab43489b"
           set +e
-          "$RUNNER_TEMP/g07-env/bin/python" -B "$root/run-melody-pilot.py" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
+          python3 -B "$root/run-absolute-observation.py" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
           rc=$?
           set -e
-          grep -E '^DISC_(MASTER_RENDERED 8|MASTER_EDGE (light|dark)-68 (mupdf|pdfium) ([0-9.,]+|UNKNOWN)|OBSERVER_PASS 1|STATE_SEQUENCE (OBSERVED|UNKNOWN)|HIDDEN_TAP (APPEARANCE_OPENED|MELODY_REMAINED|UNKNOWN)|RUNTIME_EDGE (open|open_repeat) ([0-9.,]+|UNKNOWN)|FRAMES 5|PRODUCT_UNCHANGED|BLOCKED [A-Za-z0-9_]+)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
+          grep -E '^ABS_(GRADLE_EXIT -?[0-9]+|XML [0-9]+ [0-9]+ [0-9]+|TEST_CATEGORY [A-Z_]+|PIPELINE (BLOCKED|INCOMPLETE|FINDINGS|BOUNDED_DECLARED_COMPLETE)|COUNTS [0-9]+ [0-9]+ [0-9]+|HIDDEN_TAGS [0-9]+ OF [0-9]+|PRODUCT_UNCHANGED|BLOCKED [A-Za-z0-9_]+)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
           exit "$rc"
       - name: Verify no APK and original checkout restored
         if: always()
@@ -305,7 +302,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nde-melody-disclosure-encrypted-evidence
+          name: nde-current-absolute-encrypted-evidence
           path: ${{ runner.temp }}/nde-private.cms
           retention-days: 7
           if-no-files-found: error
