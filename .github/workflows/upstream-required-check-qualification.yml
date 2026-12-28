@@ -1,0 +1,71 @@
+name: Native GitHub required-check aggregation qualification
+on:
+  push:
+    branches: [assistant/upstream-required-check-20261228]
+permissions:
+  contents: read
+jobs:
+  good:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "CONTROL_GOOD_EXECUTED"
+  failed:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo "CONTROL_EXPECTED_FAILURE_EXECUTED"
+          exit 1
+  skipped:
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "UNEXPECTED_SKIPPED_EXECUTION"
+  dependent:
+    needs: failed
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "UNEXPECTED_DEPENDENT_EXECUTION"
+  gate_good:
+    if: ${{ always() }}
+    needs: [good]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require actual success
+        env:
+          RESULT: ${{ needs.good.result }}
+        run: |
+          echo "GATE_GOOD observed=$RESULT"
+          test "$RESULT" = success
+  gate_failed:
+    if: ${{ always() }}
+    needs: [failed]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require actual success
+        env:
+          RESULT: ${{ needs.failed.result }}
+        run: |
+          echo "GATE_FAILED observed=$RESULT"
+          test "$RESULT" = success
+  gate_skipped:
+    if: ${{ always() }}
+    needs: [skipped]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require actual success
+        env:
+          RESULT: ${{ needs.skipped.result }}
+        run: |
+          echo "GATE_SKIPPED observed=$RESULT"
+          test "$RESULT" = success
+  gate_dependent:
+    if: ${{ always() }}
+    needs: [dependent]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require actual success
+        env:
+          RESULT: ${{ needs.dependent.result }}
+        run: |
+          echo "GATE_DEPENDENT observed=$RESULT"
+          test "$RESULT" = success
