@@ -117,7 +117,7 @@ jobs:
               }
               private Path dir() { return Paths.get(System.getProperty("probe.dir")); }
               private void mark(String method) throws Exception {
-                  Files.writeString(dir().resolve("order.txt"), method+"\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                  Files.write(dir().resolve("order.txt"), (method+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
               }
               private SQLiteDatabase open() {
                   SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(new File(dir().toFile(),"fixture.db"),null);
@@ -155,10 +155,10 @@ jobs:
                   assertEquals(28,Build.VERSION.SDK_INT);
                   Path marker = Paths.get(System.getProperty("probe.dir"),"retry.txt");
                   if (!Files.exists(marker)) {
-                      Files.writeString(marker,"first");
+                      Files.write(marker,"first".getBytes(java.nio.charset.StandardCharsets.UTF_8));
                       fail("synthetic first attempt");
                   }
-                  Files.writeString(marker,"second",StandardOpenOption.APPEND);
+                  Files.write(marker,"second".getBytes(java.nio.charset.StandardCharsets.UTF_8),StandardOpenOption.APPEND);
               }
           }
           EOF
