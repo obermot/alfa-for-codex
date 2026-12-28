@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: rebuild-035-038-diagnostic-core
+  group: rebuild-035-data-guard-diagcore
   cancel-in-progress: false
 jobs:
   verify:
