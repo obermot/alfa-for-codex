@@ -1,22 +1,22 @@
-name: Upstream strict retry on historical real product - NO APK
+name: Upstream strict retry positive control on historical real product - NO APK
 on:
   push:
     branches:
-      - assistant/upstream-real-retry-20261228
+      - assistant/upstream-real-retry-positive-20261228
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: upstream-real-retry-20261228
+  group: upstream-real-retry-positive-20261228
   queue: max
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: e0cfc3fb3243d916d108736404c5528c9627cd09
+      SOURCE_SHA: 786cc916bfb39e718ca8fd97ebb5ca85aef96fd1
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: e0cfc3fb3243d916d108736404c5528c9627cd09
+          ref: 786cc916bfb39e718ca8fd97ebb5ca85aef96fd1
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -320,7 +320,7 @@ jobs:
           set -euo pipefail
           umask 077
           python3 docs/rebuild-035-038/run_memo_commit_alpha.py
-      - name: Observe strict retry without converting failure to admission
+      - name: Require clean positive control with strict retry configured
         if: always()
         shell: bash
         run: |
@@ -343,10 +343,10 @@ jobs:
               root=ET.parse(f).getroot()
               for k in tags: tags[k]+=len(list(root.iter(k)))
           print('UPSTREAM_REAL_RETRY configured',configured,'gradle_exit',rc,'xml_files',len(files),'outcome_tags',tags)
-          if not configured or not files or rc==0 or not any(tags[k] for k in ('flakyFailure','rerunFailure','flakyError','rerunError')):
+          if not configured or not files or rc!=0 or any(tags.values()):
               print('UPSTREAM_REAL_RETRY NOT_QUALIFIED')
               raise SystemExit(1)
-          print('UPSTREAM_REAL_RETRY OBSERVED_FAIL_RETRY; historical baseline remains rejected')
+          print('UPSTREAM_REAL_RETRY OBSERVED_CLEAN_PASS; original inventory gate still required')
           PY
       - name: Verify frozen checkout and no APK
         if: always()
