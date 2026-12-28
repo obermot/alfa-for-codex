@@ -1,0 +1,75 @@
+name: Upstream Allure 3 report qualification
+on:
+  push:
+    branches: [assistant/upstream-allure-20261228]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Retrieve exact public Gradle retry evidence
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '18055764003'
+          run-id: '52310897607'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/retry-input
+          merge-multiple: true
+      - name: Qualify official Allure on actual synthetic Gradle XML
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir allure-qualification
+          cd allure-qualification
+          node --version
+          npm --version
+          npm init -y > /dev/null
+          npm view allure@3.34.0 version engines dist.integrity
+          npm install --save-exact --no-audit --no-fund allure@3.34.0 >install.log 2>&1
+          tool="$PWD/node_modules/.bin/allure"
+          "$tool" --version
+          mkdir evidence inputs
+          cp package-lock.json evidence/
+          for scenario in stable persistent lenient strict; do
+            mkdir "inputs/$scenario"
+            cp "$RUNNER_TEMP/retry-input/$scenario.xml" "inputs/$scenario/TEST-RetryFixture.xml"
+          done
+          sha256sum inputs/*/*.xml >evidence/input-sha256.txt
+          cat >allurerc.json <<'EOF'
+          {
+            "name": "Public upstream compatibility qualification",
+            "historyPath": "./history.jsonl",
+            "open": false,
+            "plugins": {"awesome": {"options": {"open": false, "publish": false}}}
+          }
+          EOF
+          for scenario in stable persistent lenient strict stable; do
+            n=0
+            if [ -f history.jsonl ]; then n="$(wc -l <history.jsonl)"; fi
+            label="$scenario-$n"
+            "$tool" generate "$PWD/inputs/$scenario" --output "$PWD/evidence/report-$label" >"evidence/generate-$label.log" 2>&1 || { echo "ALLURE_GENERATE BLOCKED $label"; exit 1; }
+            test -s history.jsonl
+            rc=0
+            "$tool" quality-gate --max-failures 0 --min-tests-count 1 "$PWD/inputs/$scenario" >"evidence/gate-$label.log" 2>&1 || rc=$?
+            printf '%s %s\n' "$label" "$rc" | tee -a evidence/gate-exits.txt
+            echo "ALLURE_GENERATE PASS $label"
+          done
+          cp history.jsonl evidence/
+          cp allurerc.json evidence/
+          cp -r inputs evidence/
+          echo 'ALLURE_HISTORY OBSERVED:'
+          jq -c '{name, statuses: [.testResults[] | {status,retries}]}' history.jsonl
+          echo 'ALLURE_REPORT_OBSERVATION_COMPLETE (not release approval)'
+      - name: Preserve synthetic report and original XML
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-allure-synthetic-evidence
+          path: ${{ runner.temp }}/allure-qualification/evidence
+          retention-days: 30
+          if-no-files-found: warn
