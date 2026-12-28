@@ -1,0 +1,103 @@
+name: Upstream Gradle Test Retry qualification
+on:
+  push:
+    branches: [assistant/upstream-test-retry-20261228]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  retry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Qualify official Gradle Test Retry without private inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 2 -o gradle.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
+          echo '20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  gradle.zip' | sha256sum -c -
+          unzip -q gradle.zip
+          gradle="$RUNNER_TEMP/gradle-8.13/bin/gradle"
+          mkdir -p retry-fixture/src/test/java
+          cd retry-fixture
+          echo "rootProject.name = 'public-retry-fixture'" >settings.gradle
+          cat >build.gradle <<'EOF'
+          plugins {
+              id 'java'
+              id 'org.gradle.test-retry' version '1.6.6'
+          }
+          repositories { mavenCentral() }
+          dependencies { testImplementation 'junit:junit:4.13.2' }
+          test {
+              useJUnit()
+              ignoreFailures = false
+              systemProperty 'fixture.mode', providers.gradleProperty('mode').get()
+              systemProperty 'fixture.marker', file('marker.txt').absolutePath
+              retry {
+                  maxRetries = 1
+                  maxFailures = 5
+                  failOnPassedAfterRetry = providers.gradleProperty('strict').get().toBoolean()
+                  failOnSkippedAfterRetry = true
+              }
+              reports.junitXml.mergeReruns = true
+              testLogging { events 'passed', 'failed', 'skipped' }
+          }
+          EOF
+          cat >src/test/java/RetryFixture.java <<'EOF'
+          import org.junit.Test;
+          import static org.junit.Assert.*;
+          import java.nio.file.*;
+          public class RetryFixture {
+              @Test public void upstreamRetryControl() throws Exception {
+                  Path marker = Paths.get(System.getProperty("fixture.marker"));
+                  String mode = System.getProperty("fixture.mode");
+                  if (mode.equals("stable")) return;
+                  if (mode.equals("persistent")) {
+                      Files.write(marker, new byte[]{1}, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                      fail("persistent synthetic failure");
+                  }
+                  if (mode.equals("flaky") && !Files.exists(marker)) {
+                      Files.write(marker, new byte[]{1}, StandardOpenOption.CREATE_NEW);
+                      fail("first synthetic attempt");
+                  }
+                  assertEquals("flaky", mode);
+              }
+          }
+          EOF
+          mkdir evidence
+          for scenario in stable lenient strict persistent; do
+            rm -f marker.txt
+            mode=flaky
+            strict=true
+            expected=1
+            case "$scenario" in
+              stable) mode=stable; expected=0 ;;
+              lenient) strict=false; expected=0 ;;
+              persistent) mode=persistent ;;
+            esac
+            rc=0
+            "$gradle" --no-daemon --no-build-cache --rerun-tasks --console=plain -Pmode="$mode" -Pstrict="$strict" test >"evidence/$scenario.log" 2>&1 || rc=$?
+            echo "$scenario exit=$rc expected=$expected"
+            test "$rc" -eq "$expected"
+            test -s build/test-results/test/TEST-RetryFixture.xml
+            cp build/test-results/test/TEST-RetryFixture.xml "evidence/$scenario.xml"
+            case "$scenario" in
+              stable) test ! -e marker.txt; grep -q 'failures="0"' "evidence/$scenario.xml" ;;
+              lenient|strict) test "$(wc -c <marker.txt)" -eq 1; grep -q '<flakyFailure' "evidence/$scenario.xml" ;;
+              persistent) test "$(wc -c <marker.txt)" -eq 2; grep -q '<failure' "evidence/$scenario.xml" ;;
+            esac
+            echo "UPSTREAM_RETRY $scenario PASS"
+          done
+          echo 'UPSTREAM_RETRY_QUALIFICATION 4/4 (synthetic JUnit4, no Android or private inputs)'
+      - name: Preserve public synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-retry-synthetic-evidence
+          path: ${{ runner.temp }}/retry-fixture/evidence
+          retention-days: 30
+          if-no-files-found: warn
