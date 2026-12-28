@@ -1,4 +1,4 @@
-name: NDE current release absolute tagged observation - no APK
+name: NDE qualify Gradle packaging gate - dry-run only, no APK
 on:
   push:
     branches:
@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      SOURCE_SHA: 72044faa2c73a854be374644545dc59fad4fd0b0
+      SOURCE_SHA: d4767305dda25791452e133c164b471966cf5e89
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -130,23 +130,11 @@ jobs:
                   with report.open("a") as out: out.write("CACHE_ADMITTED: 14/14 independent SHA256 matches; read-only seed. Full Android resolution still unproven.\n")
                   print("Pinned public seed admitted read-only.")
           PY
-      - name: Check out exact private laboratory probes
-        uses: actions/checkout@v4
-        with:
-          repository: obermot/NDE-framework
-          ref: e557a11f770173e2cd415499f0439cf995f22be0
-          token: ${{ secrets.NDE_SOURCE_TOKEN }}
-          persist-credentials: false
-          path: nde-research
-          fetch-depth: 1
-          sparse-checkout: |
-            docs/research/nde-regression-protection-20261225/discovery-gap-20261228
-          sparse-checkout-cone-mode: false
       - name: Check out exact private revision
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 72044faa2c73a854be374644545dc59fad4fd0b0
+          ref: d4767305dda25791452e133c164b471966cf5e89
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -229,27 +217,51 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Observe one current release tagged disclosure cycle
+      - name: Qualify actual Gradle task graph without executing packaging
         shell: bash
+        working-directory: nde-product
         run: |
           set -euo pipefail
           umask 077
-          mkdir -p "$RUNNER_TEMP/nde-real-reports"
-          root="$GITHUB_WORKSPACE/nde-research/docs/research/nde-regression-protection-20261225/discovery-gap-20261228"
-          test "$(git -C "$GITHUB_WORKSPACE/nde-research" rev-parse HEAD)" = "e557a11f770173e2cd415499f0439cf995f22be0"
-          test "$(git hash-object "$root/run-absolute-observation.py")" = "78741b728e5ce29c69ebf0e2c21c2a5c41aaa340"
-          test "$(git hash-object "$root/NdeAbsoluteDisclosureObservationTest.kt")" = "c9ce018a9d29c551adfa25a43dcd293886e10233"
-          test "$(git hash-object "$root/absolute-reference.json")" = "77851fdf4cfc55ed8279c330b428a008c711d3eb"
-          test "$(git hash-object "$root/discovery_pipeline.py")" = "2f3bdd75dc8fd8fab980f9c9c6b94f9fc36f2a0f"
-          test "$(git hash-object "$root/revision_gate.py")" = "944ae1dcbbb5e2dccf4323ef1651e9fe5aebd10a"
-          test "$(git hash-object "$root/coverage_gate.py")" = "cfdc4dc36b123568c14c8ebbbedcde1011fae123"
-          test "$(git hash-object "$root/geometry_bridge.py")" = "f6626fdaad3f5509be5f749251c0be69ab43489b"
-          set +e
-          python3 -B "$root/run-absolute-observation.py" >"$RUNNER_TEMP/nde-real-reports/driver.log" 2>&1
-          rc=$?
-          set -e
-          grep -E '^ABS_(GRADLE_EXIT -?[0-9]+|XML [0-9]+ [0-9]+ [0-9]+|TEST_CATEGORY [A-Z_]+|PIPELINE (BLOCKED|INCOMPLETE|FINDINGS|BOUNDED_DECLARED_COMPLETE)|COUNTS [0-9]+ [0-9]+ [0-9]+|HIDDEN_TAGS [0-9]+ OF [0-9]+|PRODUCT_UNCHANGED|BLOCKED [A-Za-z0-9_]+)$' "$RUNNER_TEMP/nde-real-reports/driver.log" || true
-          exit "$rc"
+          reports="$RUNNER_TEMP/nde-real-reports"
+          mkdir -p "$reports"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = 9150a43e6dfe53af87fcf220552beaf163470385
+          test "$(git hash-object app/build.gradle.kts)" = 13ce08486a41bb58d4a648fc59f29d401ce61bd9
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          unset NDE_RELEASE_PYTHON NDE_RELEASE_GUARD NDE_RELEASE_CANDIDATE NDE_RELEASE_PLAN NDE_RELEASE_PLAN_SHA256 NDE_RELEASE_BEFORE NDE_RELEASE_BEFORE_SHA256 NDE_RELEASE_AFTER NDE_RELEASE_AFTER_SHA256
+          # --dry-run is mandatory for every graph. No product task actions or signing.
+          gradle_cmd=("$RUNNER_TEMP/gradle-8.13/bin/gradle" --daemon --console=plain --max-workers=2 --no-configuration-cache --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" --dry-run)
+          unitlog="$reports/unit-graph.log"
+          if ! "${gradle_cmd[@]}" :app:testDebugUnitTest >"$unitlog" 2>&1; then
+            echo 'NDE_GRADLE_GRAPH UNIT BLOCKED_CONFIGURATION'
+            exit 1
+          fi
+          grep -Fxq ':app:testDebugUnitTest SKIPPED' "$unitlog"
+          grep -Fq 'BUILD SUCCESSFUL' "$unitlog"
+          if grep -E '^:app:(assemble|package)(Debug|Release)(AndroidTest)? SKIPPED|^:app:bundle(Debug|Release) SKIPPED' "$unitlog" >/dev/null; then
+            echo 'NDE_GRADLE_GRAPH UNIT UNEXPECTED_PACKAGING'
+            exit 1
+          fi
+          echo 'NDE_GRADLE_GRAPH UNIT ALLOWED_DRY_RUN'
+          failures=0
+          for task in assembleDebug packageDebug assembleDebugAndroidTest bundleRelease installDebug; do
+            logfile="$reports/$task.log"
+            set +e
+            "${gradle_cmd[@]}" ":app:$task" >"$logfile" 2>&1
+            rc=$?
+            set -e
+            if [ "$rc" -ne 0 ] && grep -Fq 'NDE-SCOPE-001 BLOCKED: missing NDE_RELEASE_PYTHON' "$logfile"; then
+              echo "NDE_GRADLE_GRAPH $task REJECTED_BEFORE_EXECUTION"
+            else
+              echo "NDE_GRADLE_GRAPH $task UNPROVEN"
+              failures=$((failures+1))
+            fi
+            test -z "$(find . -path '*/build/outputs/apk/*' -type f -name '*.apk' -print -quit)"
+            test ! -e build/assistant-gate/prepackage-license.md
+          done
+          test "$failures" -eq 0
+          echo 'NDE_GRADLE_GRAPH QUALIFIED_NEGATIVE_5 UNIT_DRY_RUN_1'
       - name: Verify no APK and original checkout restored
         if: always()
         shell: bash
@@ -302,7 +314,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nde-current-absolute-encrypted-evidence
+          name: nde-gradle-hook-dry-run-encrypted-evidence
           path: ${{ runner.temp }}/nde-private.cms
           retention-days: 7
           if-no-files-found: error
