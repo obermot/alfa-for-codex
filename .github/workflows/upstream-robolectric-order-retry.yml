@@ -1,0 +1,227 @@
+name: Upstream Android JUnit order and strict retry qualification
+on:
+  push:
+    branches: [assistant/upstream-robolectric-order-retry-20261228]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Exercise stock JUnit and Gradle retry on public Android fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cd "$RUNNER_TEMP"
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          curl --fail --silent --show-error --location --retry 2 -o gradle.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
+          echo '20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  gradle.zip' | sha256sum -c -
+          unzip -q gradle.zip
+          mkdir -p android-order/src/test/java/probe android-order/src/main
+          cd android-order
+          cat >settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement {
+              repositories {
+                  google(); mavenCentral()
+                  exclusiveContent {
+                      forRepository { maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') } }
+                      filter {
+                          includeVersion('org.robolectric','android-all-instrumented','9-robolectric-4913185-2-i7')
+                          includeVersion('org.robolectric','nativeruntime-dist-compat','1.0.16')
+                      }
+                  }
+              }
+          }
+          rootProject.name = 'public-android-order'
+          EOF
+          echo 'android.useAndroidX=true' >gradle.properties
+          echo 'org.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8' >>gradle.properties
+          cat >src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+          EOF
+          cat >build.gradle <<'EOF'
+          plugins {
+              id 'com.android.library' version '8.13.0'
+              id 'org.gradle.test-retry' version '1.6.6'
+          }
+          android {
+              namespace 'probe'
+              compileSdk 36
+              defaultConfig { minSdk 26 }
+              testOptions { unitTests.includeAndroidResources = true }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          configurations { fixtureSdk { transitive = false } }
+          dependencies {
+              testImplementation 'junit:junit:4.13.2'
+              testImplementation 'org.robolectric:robolectric:4.14.1'
+              fixtureSdk 'org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7'
+          }
+          def sdk = tasks.register('prepareSdk', Sync) {
+              from configurations.fixtureSdk
+              into layout.buildDirectory.dir('fixture-sdk')
+          }
+          tasks.withType(Test).configureEach {
+              dependsOn sdk
+              useJUnit()
+              forkEvery = 1
+              maxParallelForks = 1
+              ignoreFailures = false
+              systemProperty 'robolectric.offline', 'true'
+              systemProperty 'robolectric.dependency.dir', layout.buildDirectory.dir('fixture-sdk').get().asFile.absolutePath
+              systemProperty 'probe.dir', providers.gradleProperty('probeDir').get()
+              systemProperty 'probe.seed', providers.gradleProperty('seed').getOrElse('0')
+              systemProperty 'probe.cleanup', providers.gradleProperty('cleanup').getOrElse('false')
+              retry {
+                  maxRetries = providers.gradleProperty('retries').getOrElse('0').toInteger()
+                  maxFailures = 5
+                  failOnPassedAfterRetry = true
+                  failOnSkippedAfterRetry = true
+              }
+              reports.junitXml.mergeReruns = true
+              testLogging { events 'passed','failed','skipped' }
+          }
+          EOF
+          cat >src/test/java/probe/OrderProbe.java <<'EOF'
+          package probe;
+          import android.database.sqlite.SQLiteDatabase;
+          import android.database.DatabaseUtils;
+          import java.io.File;
+          import java.nio.file.*;
+          import java.util.Random;
+          import org.junit.Test;
+          import org.junit.runner.RunWith;
+          import org.junit.runner.OrderWith;
+          import org.junit.runner.manipulation.Ordering;
+          import org.robolectric.RobolectricTestRunner;
+          import org.robolectric.annotation.Config;
+          import org.robolectric.annotation.SQLiteMode;
+          import static org.junit.Assert.*;
+          @RunWith(RobolectricTestRunner.class)
+          @Config(sdk=28, manifest=Config.NONE)
+          @SQLiteMode(SQLiteMode.Mode.NATIVE)
+          @OrderWith(OrderProbe.Seeded.class)
+          public class OrderProbe {
+              public static class Seeded implements Ordering.Factory {
+                  public Ordering create(Ordering.Context context) {
+                      return Ordering.shuffledBy(new Random(Long.parseLong(System.getProperty("probe.seed"))));
+                  }
+              }
+              private Path dir() { return Paths.get(System.getProperty("probe.dir")); }
+              private void mark(String method) throws Exception {
+                  Files.writeString(dir().resolve("order.txt"), method+"\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+              }
+              private SQLiteDatabase open() {
+                  SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(new File(dir().toFile(),"fixture.db"),null);
+                  db.execSQL("CREATE TABLE IF NOT EXISTS fixture (value INTEGER)");
+                  return db;
+              }
+              @Test public void polluter() throws Exception {
+                  mark("polluter");
+                  try (SQLiteDatabase db = open()) {
+                      db.execSQL("INSERT INTO fixture VALUES (1)");
+                      if (Boolean.parseBoolean(System.getProperty("probe.cleanup"))) db.execSQL("DELETE FROM fixture");
+                  }
+              }
+              @Test public void victim() throws Exception {
+                  mark("victim");
+                  try (SQLiteDatabase db = open()) {
+                      assertEquals("synthetic row leaked",0L,DatabaseUtils.longForQuery(db,"SELECT COUNT(*) FROM fixture",null));
+                  }
+              }
+          }
+          EOF
+          cat >src/test/java/probe/RetryProbe.java <<'EOF'
+          package probe;
+          import java.nio.file.*;
+          import android.os.Build;
+          import org.junit.Test;
+          import org.junit.runner.RunWith;
+          import org.robolectric.RobolectricTestRunner;
+          import org.robolectric.annotation.Config;
+          import static org.junit.Assert.*;
+          @RunWith(RobolectricTestRunner.class)
+          @Config(sdk=28, manifest=Config.NONE)
+          public class RetryProbe {
+              @Test public void firstFailureMustNotBecomeAdmission() throws Exception {
+                  assertEquals(28,Build.VERSION.SDK_INT);
+                  Path marker = Paths.get(System.getProperty("probe.dir"),"retry.txt");
+                  if (!Files.exists(marker)) {
+                      Files.writeString(marker,"first");
+                      fail("synthetic first attempt");
+                  }
+                  Files.writeString(marker,"second",StandardOpenOption.APPEND);
+              }
+          }
+          EOF
+          mkdir evidence
+          gradle="$RUNNER_TEMP/gradle-8.13/bin/gradle"
+          for scenario in dirty-0 dirty-4096 dirty-0-repeat clean-0 clean-4096 retry; do
+            d="$PWD/evidence/$scenario"
+            mkdir "$d"
+            seed=0; cleanup=false; retries=0; cls=probe.OrderProbe
+            case "$scenario" in
+              *4096) seed=4096 ;;
+            esac
+            case "$scenario" in
+              clean-*) cleanup=true ;;
+              retry) retries=1; cls=probe.RetryProbe ;;
+            esac
+            rc=0
+            "$gradle" --no-daemon --no-build-cache --rerun-tasks --console=plain --max-workers=2 "-PprobeDir=$d" "-Pseed=$seed" "-Pcleanup=$cleanup" "-Pretries=$retries" testDebugUnitTest --tests "$cls" >"$d/gradle.log" 2>&1 || rc=$?
+            echo "$rc" >"$d/exit.txt"
+            cp build/test-results/testDebugUnitTest/TEST-*.xml "$d/" || { echo "UPSTREAM_ANDROID BLOCKED $scenario"; exit 1; }
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          evidence=Path("evidence")
+          orders={}
+          for name in ("dirty-0","dirty-4096","dirty-0-repeat","clean-0","clean-4096"):
+              d=evidence/name
+              order=(d/"order.txt").read_text().splitlines()
+              assert sorted(order)==["polluter","victim"], name
+              files=list(d.glob("TEST-*.xml"))
+              assert len(files)==1,name
+              root=ET.parse(files[0]).getroot()
+              cases=root.findall("testcase")
+              assert len(cases)==2 and {x.attrib["name"].split("[")[0] for x in cases}=={"polluter","victim"},name
+              expected=int(name.startswith("dirty-") and order[0]=="polluter")
+              assert int(root.attrib["tests"])==2 and int(root.attrib["failures"])==expected and int(root.attrib["errors"])==int(root.attrib["skipped"])==0,name
+              assert int((d/"exit.txt").read_text())==expected,name
+              if expected:
+                  failure=root.find(".//failure")
+                  assert failure is not None and "synthetic row leaked" in (failure.get("message","")+(failure.text or "")),name
+              orders[name]=order
+              print("ANDROID_ORDER",name,",".join(order),"failures",expected)
+          assert orders["dirty-0"]!=orders["dirty-4096"]
+          assert orders["dirty-0"]==orders["dirty-0-repeat"]==orders["clean-0"]
+          assert orders["dirty-4096"]==orders["clean-4096"]
+          d=evidence/"retry"
+          files=list(d.glob("TEST-*.xml"))
+          assert len(files)==1
+          root=ET.parse(files[0]).getroot()
+          assert len(root.findall("testcase"))==1
+          assert root.find(".//flakyFailure") is not None
+          assert (d/"retry.txt").read_text()=="firstsecond"
+          assert int((d/"exit.txt").read_text())==1
+          print("ANDROID_STRICT_RETRY PASS original failure preserved")
+          print("UPSTREAM_ANDROID_QUALIFICATION 6/6 public synthetic Android native SQLite/JUnit4; NO APK")
+          PY
+          test -z "$(find build -name '*.apk' -print -quit)"
+      - name: Preserve public synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-robolectric-order-retry-evidence
+          path: ${{ runner.temp }}/android-order/evidence
+          retention-days: 30
+          if-no-files-found: warn
