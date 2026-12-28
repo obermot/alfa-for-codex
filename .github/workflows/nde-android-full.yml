@@ -1,14 +1,14 @@
-name: Full Android graph-only isolation preflight - NO APK OR TESTS
+name: Android isolated SDK and test-source compilation preflight - NO APK OR TESTS
 on:
   push:
-    branches: [assistant/nde-android-graph-preflight-20261228]
+    branches: [assistant/nde-android-compile-preflight-20261228]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout exact private NDE qualification
         uses: actions/checkout@v4
@@ -54,30 +54,53 @@ jobs:
           change('curl --fail --silent', 'echo NDE_PHASE_GRADLE_DOWNLOAD_STARTED\ncurl --fail --silent')
           change('unzip -q "$root/gradle.zip" -d "$root"', 'unzip -q "$root/gradle.zip" -d "$root"\necho NDE_PHASE_GRADLE_READY')
           change('rc=0\nsudo -n /usr/bin/unshare', 'echo NDE_PHASE_WORKER_STARTED\nrc=0\nsudo -n /usr/bin/unshare')
-          change('exec "$root/gradle-8.13/bin/gradle" --no-daemon', 'exec "$root/gradle-8.13/bin/gradle" --dry-run --no-daemon')
+          # Native tasks only: no Test task may enter the graph.
+          change("gradle.taskGraph.whenReady { graph ->", "gradle.taskGraph.whenReady { graph ->\n    if (graph.allTasks.any { it instanceof org.gradle.api.tasks.testing.Test }) { throw new GradleException('Test execution forbidden in compile-only preflight') }")
+          tasks=':app:prepareRobolectricSdks :app:compileDebugUnitTestKotlin :app:compileDebugUnitTestJavaWithJavac :diagnostics:compileDebugUnitTestKotlin :diagnostics:compileDebugUnitTestJavaWithJavac :reminderdata:compileDebugUnitTestKotlin :reminderdata:compileDebugUnitTestJavaWithJavac'
+          s=s.replace(':app:testDebugUnitTest :diagnostics:testDebugUnitTest :reminderdata:testDebugUnitTest',tasks)
+          assert s.count(tasks)==2
           start=s.index('test "$rc" -eq 0 ||')
           assert s.count('ANDROID_FUNCTIONAL PASS 1912/1912')==1
           s=s[:start]+'''echo "NDE_PHASE_GRADLE_EXIT $rc"
           if grep -qx 'WORKER_ISOLATION_VERIFIED' "$reports/gradle.log"; then
               echo NDE_PHASE_WORKER_ISOLATION_VERIFIED
           fi
+          for task in app:prepareRobolectricSdks app:compileDebugUnitTestKotlin app:compileDebugUnitTestJavaWithJavac diagnostics:compileDebugUnitTestKotlin diagnostics:compileDebugUnitTestJavaWithJavac reminderdata:compileDebugUnitTestKotlin reminderdata:compileDebugUnitTestJavaWithJavac; do
+              if grep -Eq "^> Task :$task FAILED[[:space:]]*$" "$reports/gradle.log"; then
+                  echo "NDE_PHASE_NATIVE_TASK $task FAILED"
+              elif grep -Eq "^> Task :$task[[:space:]]*$" "$reports/gradle.log"; then
+                  echo "NDE_PHASE_NATIVE_TASK $task EXECUTED"
+              elif grep -Eq "^> Task :$task NO-SOURCE[[:space:]]*$" "$reports/gradle.log"; then
+                  echo "NDE_PHASE_NATIVE_TASK $task NO_SOURCE"
+              else
+                  echo "NDE_PHASE_NATIVE_TASK $task NOT_CONFIRMED"
+              fi
+          done
+          test -z "$(find "$root/work/output" -type f -name '*.apk' -print -quit)"
           test "$rc" -eq 0
           grep -qx 'WORKER_ISOLATION_VERIFIED' "$reports/gradle.log"
           for module in app diagnostics reminderdata; do
-              grep -Eq "^:$module:testDebugUnitTest SKIPPED[[:space:]]*$" "$reports/gradle.log"
+              grep -Eq "^> Task :$module:compileDebugUnitTestKotlin[[:space:]]*$" "$reports/gradle.log"
           done
-          test -z "$(find "$root/work/output" -type f -name '*.apk' -print -quit)"
-          echo NDE_PHASE_GRAPH_ONLY_PASS
+          grep -Eq '^> Task :reminderdata:compileDebugUnitTestJavaWithJavac[[:space:]]*$' "$reports/gradle.log"
+          grep -Eq '^> Task :app:prepareRobolectricSdks[[:space:]]*$' "$reports/gradle.log"
+          for jar in android-all-instrumented-9-robolectric-4913185-2-i7.jar android-all-instrumented-15-robolectric-12650502-i7.jar; do
+              test -s "$root/work/output/app/robolectric-sdk/$jar"
+              "$JAVA_HOME_17_X64/bin/jar" tf "$root/work/output/app/robolectric-sdk/$jar" >/dev/null
+              sha256sum "$root/work/output/app/robolectric-sdk/$jar" >>"$reports/sdk-sha256.txt"
+          done
+          echo NDE_PHASE_SDK_FILES_VERIFIED
+          echo NDE_PHASE_COMPILE_ONLY_PASS
           '''
-          (r/"graph-only.sh").write_text(s)
+          (r/"compile-only.sh").write_text(s)
           PY
-          bash -n "$reports/graph-only.sh" >"$reports/syntax.log" 2>&1
+          bash -n "$reports/compile-only.sh" >"$reports/syntax.log" 2>&1
           rc=0
-          bash "$reports/graph-only.sh" "$nde" "$product" "$reports" >"$reports/qualification.log" 2>&1 || rc=$?
-          grep -E '^(NDE_PHASE_(ARCHIVE_STARTED|SNAPSHOT_STARTED|GRADLE_DOWNLOAD_STARTED|GRADLE_READY|WORKER_STARTED|WORKER_ISOLATION_VERIFIED|GRAPH_ONLY_PASS|GRADLE_EXIT [0-9]+)|CONTROL exact_snapshot_(before|after) PASS)$' "$reports/qualification.log" || true
-          printf 'NDE_GRAPH_PREFLIGHT_EXIT %s\n' "$rc"
+          bash "$reports/compile-only.sh" "$nde" "$product" "$reports" >"$reports/qualification.log" 2>&1 || rc=$?
+          grep -E '^(NDE_PHASE_(ARCHIVE_STARTED|SNAPSHOT_STARTED|GRADLE_DOWNLOAD_STARTED|GRADLE_READY|WORKER_STARTED|WORKER_ISOLATION_VERIFIED|SDK_FILES_VERIFIED|COMPILE_ONLY_PASS|GRADLE_EXIT [0-9]+|NATIVE_TASK (app|diagnostics|reminderdata):(prepareRobolectricSdks|compileDebugUnitTestKotlin|compileDebugUnitTestJavaWithJavac) (FAILED|EXECUTED|NO_SOURCE|NOT_CONFIRMED))|CONTROL exact_snapshot_(before|after) PASS)$' "$reports/qualification.log" || true
+          printf 'NDE_COMPILE_PREFLIGHT_EXIT %s\n' "$rc"
           test "$rc" -eq 0
-          echo 'NDE_GRAPH_PREFLIGHT PASS; no test actions executed; no APK'
+          echo 'NDE_COMPILE_PREFLIGHT PASS; no test actions executed; no APK'
       - name: Encrypt detailed qualification logs
         if: always()
         shell: bash
@@ -120,7 +143,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nde-android-graph-preflight-encrypted
+          name: nde-android-compile-preflight-encrypted
           path: ${{ runner.temp }}/nde-proof.cms
           compression-level: 0
           retention-days: 90
