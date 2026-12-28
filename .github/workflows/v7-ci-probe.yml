@@ -19,9 +19,9 @@ jobs:
       matrix:
         include:
           - control: before
-            source: 92d7a73b69084f4072860e986ea5c5cc3be07c24
+            source: '92d7a73b69084f4072860e986ea5c5cc3be07c24'
           - control: after
-            source: 193a3b3f817f84f7fcd6de68fad378b1be42e151
+            source: '193a3b3f817f84f7fcd6de68fad378b1be42e151'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -300,7 +300,17 @@ jobs:
           set -e
           printf '%s\n' "$rc" >"$reports/compile-exit.txt"
           echo "NDE_COMPILE_EXIT $rc elapsed_seconds=$(( $(date +%s)-start ))"
-          if grep -Eq '^> Task :app:compileDebugKotlin FAILED[[:space:]]*      - name: Verify frozen checkout and no APK
+          if grep -Eq '^> Task :app:compileDebugKotlin FAILED[[:space:]]*$' "$reports/compile-gradle.log"; then
+            echo "NDE_COMPILE_KOTLIN_TASK FAILED"
+          elif grep -Eq '^> Task :app:compileDebugKotlin[[:space:]]*$' "$reports/compile-gradle.log"; then
+            echo "NDE_COMPILE_KOTLIN_TASK EXECUTED"
+          else
+            echo "NDE_COMPILE_KOTLIN_TASK NOT_CONFIRMED"
+          fi
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          grep -Eq '^> Task :app:compileDebugKotlin[[:space:]]*$' "$reports/compile-gradle.log"
+          echo "NDE_COMPILE_CHECKPOINT PASS; tests NOT_RUN; no release authorization"
+      - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
         run: |
@@ -366,215 +376,4 @@ jobs:
           path: ${{ runner.temp }}/v7-report.cms
           compression-level: 0
           retention-days: 90
-          if-no-files-found: error
- "$reports/compile-gradle.log"; then
-            echo "NDE_COMPILE_KOTLIN_TASK FAILED"
-          elif grep -Eq '^> Task :app:compileDebugKotlin[[:space:]]*      - name: Verify frozen checkout and no APK
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt" 2>"$RUNNER_TEMP/v7-reports/source-fingerprint-after.log"
-          cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          git diff --quiet HEAD -- .
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build" ]; then
-              test -z "$(find "$module/build" -type f -name '*.apk' -print -quit)"
-            fi
-          done
-          echo "Frozen source verified; no APK generated."
-          test "${{ steps.integrity.outcome }}" = success
-          test "${{ steps.derived.outcome }}" = success
-          test "${{ steps.regression.outcome }}" = success
-      - name: Encrypt detailed logs
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/v7-reports"
-          cat >"$RUNNER_TEMP/v7-cert.pem" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
-          BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
-          Fw0yNjEyMjExNTM5NTlaFw0yNzAxMjAxNTM5NTlaMCoxKDAmBgNVBAMMH05lemFi
-          dWRrYSBWNyByZXZpZXcgMjAyNjEyMjEgUjIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
-          jwAwggGKAoIBgQDjZyaiDTeKJNh0HaKyQEJkEJsfTQAQIqVcGMGGv+egStuKEDl6
-          if+YIpv8O/wyx+JAzLC7O/phryF7BtYDsn2N4HjHSIINxli3Z5QTsNgRz5UMuXiQ
-          mMofDkqpow4Vu/VxjlkAukzrQvEMhs/6kngG4gX9qHTzeT1YdCraskzlNH8tU9pW
-          BzviBNz0s/I8uSnH2uGVfeoA0G/ehWxGQkOYtQNknGDVtwo3AUMyrP9QVQJivSmX
-          FSlRo+KpezinuTsb82tNvyW9xPFFsp18+k83sVxG54FjkEwIDsohpjwUZKtSFaLA
-          0XHNem9GJ08PiQD3NBymfcS2CKFBJnBOTDN+oR12jW7HppZrwgXWABlIcl+D0otW
-          AuEc5x5uP79RTWGHgtyohy3Fppy74IoH5exlcvpDBXcgwYF7g4QwQlUgXenmnfHF
-          ZB9svEE2Qn9BydOi65+sDRXQrz4qOjhjk0W04j49WRnfP6kK65t0DCq+gr9lp96E
-          xmI6jefzgfqSz4cCAwEAAaNTMFEwHQYDVR0OBBYEFINoEIqtSXzD4PuuitItCIkH
-          A1NkMB8GA1UdIwQYMBaAFINoEIqtSXzD4PuuitItCIkHA1NkMA8GA1UdEwEB/wQF
-          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHXZLNhmBHMeiCtQHKrkC9qq4eKWC8G0
-          jEjy939eZlkbEwFkV623Z2eo18Af9jrLWJyI1j4uU0+SN5/86dRidMRS7O8HGcBE
-          uis7dhHSBlbyqnZScAeZgfjsFUlo0XFhwecgEQPy/+GuA1EMrbGRFP9X3IFXZ4u8
-          NrsApTp9JpKs4HNYCnfSwBc77Tu89pElymSRM7RhfIgxNAS+f/gMXghvd5wUMmWr
-          hvMDM8aZai/3HBzjAxKaw/qzKYTe+vAvG1I/Ww5VZoUQzIwc98MUNT6VO/lB2sx4
-          hFQezEQrp/QdJ/e4DCRGMIoP7pvCRat3Xc/lVcAqYZ5ZsetPMDyrGDmYPAIUn+eF
-          gG7JP6Z4JTFgqTvXa6bxeFRts+JPOKQiR6+bg73QQHPDt3onavy4O5evZ8CgD6+l
-          epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
-          yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
-          -----END CERTIFICATE-----
-          CERT
-          printf '%s\n' "$SOURCE_SHA" >"$RUNNER_TEMP/v7-reports/source-sha.txt"
-          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/v7-plaintext.tar.gz" v7-reports
-          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/v7-plaintext.tar.gz" -outform DER -out "$RUNNER_TEMP/v7-report.cms" "$RUNNER_TEMP/v7-cert.pem"
-          test -s "$RUNNER_TEMP/v7-report.cms"
-          rm -f "$RUNNER_TEMP/v7-plaintext.tar.gz"
-      - name: Upload encrypted test evidence only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: scoped-android-verification-encrypted
-          path: ${{ runner.temp }}/v7-report.cms
-          compression-level: 0
-          retention-days: 3
-          if-no-files-found: error
- "$reports/compile-gradle.log"; then
-            echo "NDE_COMPILE_KOTLIN_TASK EXECUTED"
-          else
-            echo "NDE_COMPILE_KOTLIN_TASK NOT_CONFIRMED"
-          fi
-          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
-          grep -Eq '^> Task :app:compileDebugKotlin[[:space:]]*      - name: Verify frozen checkout and no APK
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt" 2>"$RUNNER_TEMP/v7-reports/source-fingerprint-after.log"
-          cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          git diff --quiet HEAD -- .
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build" ]; then
-              test -z "$(find "$module/build" -type f -name '*.apk' -print -quit)"
-            fi
-          done
-          echo "Frozen source verified; no APK generated."
-          test "${{ steps.integrity.outcome }}" = success
-          test "${{ steps.derived.outcome }}" = success
-          test "${{ steps.regression.outcome }}" = success
-      - name: Encrypt detailed logs
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/v7-reports"
-          cat >"$RUNNER_TEMP/v7-cert.pem" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
-          BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
-          Fw0yNjEyMjExNTM5NTlaFw0yNzAxMjAxNTM5NTlaMCoxKDAmBgNVBAMMH05lemFi
-          dWRrYSBWNyByZXZpZXcgMjAyNjEyMjEgUjIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
-          jwAwggGKAoIBgQDjZyaiDTeKJNh0HaKyQEJkEJsfTQAQIqVcGMGGv+egStuKEDl6
-          if+YIpv8O/wyx+JAzLC7O/phryF7BtYDsn2N4HjHSIINxli3Z5QTsNgRz5UMuXiQ
-          mMofDkqpow4Vu/VxjlkAukzrQvEMhs/6kngG4gX9qHTzeT1YdCraskzlNH8tU9pW
-          BzviBNz0s/I8uSnH2uGVfeoA0G/ehWxGQkOYtQNknGDVtwo3AUMyrP9QVQJivSmX
-          FSlRo+KpezinuTsb82tNvyW9xPFFsp18+k83sVxG54FjkEwIDsohpjwUZKtSFaLA
-          0XHNem9GJ08PiQD3NBymfcS2CKFBJnBOTDN+oR12jW7HppZrwgXWABlIcl+D0otW
-          AuEc5x5uP79RTWGHgtyohy3Fppy74IoH5exlcvpDBXcgwYF7g4QwQlUgXenmnfHF
-          ZB9svEE2Qn9BydOi65+sDRXQrz4qOjhjk0W04j49WRnfP6kK65t0DCq+gr9lp96E
-          xmI6jefzgfqSz4cCAwEAAaNTMFEwHQYDVR0OBBYEFINoEIqtSXzD4PuuitItCIkH
-          A1NkMB8GA1UdIwQYMBaAFINoEIqtSXzD4PuuitItCIkHA1NkMA8GA1UdEwEB/wQF
-          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHXZLNhmBHMeiCtQHKrkC9qq4eKWC8G0
-          jEjy939eZlkbEwFkV623Z2eo18Af9jrLWJyI1j4uU0+SN5/86dRidMRS7O8HGcBE
-          uis7dhHSBlbyqnZScAeZgfjsFUlo0XFhwecgEQPy/+GuA1EMrbGRFP9X3IFXZ4u8
-          NrsApTp9JpKs4HNYCnfSwBc77Tu89pElymSRM7RhfIgxNAS+f/gMXghvd5wUMmWr
-          hvMDM8aZai/3HBzjAxKaw/qzKYTe+vAvG1I/Ww5VZoUQzIwc98MUNT6VO/lB2sx4
-          hFQezEQrp/QdJ/e4DCRGMIoP7pvCRat3Xc/lVcAqYZ5ZsetPMDyrGDmYPAIUn+eF
-          gG7JP6Z4JTFgqTvXa6bxeFRts+JPOKQiR6+bg73QQHPDt3onavy4O5evZ8CgD6+l
-          epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
-          yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
-          -----END CERTIFICATE-----
-          CERT
-          printf '%s\n' "$SOURCE_SHA" >"$RUNNER_TEMP/v7-reports/source-sha.txt"
-          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/v7-plaintext.tar.gz" v7-reports
-          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/v7-plaintext.tar.gz" -outform DER -out "$RUNNER_TEMP/v7-report.cms" "$RUNNER_TEMP/v7-cert.pem"
-          test -s "$RUNNER_TEMP/v7-report.cms"
-          rm -f "$RUNNER_TEMP/v7-plaintext.tar.gz"
-      - name: Upload encrypted test evidence only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: scoped-android-verification-encrypted
-          path: ${{ runner.temp }}/v7-report.cms
-          compression-level: 0
-          retention-days: 3
-          if-no-files-found: error
- "$reports/compile-gradle.log"
-          echo "NDE_COMPILE_CHECKPOINT PASS; tests NOT_RUN; no release authorization"
-      - name: Verify frozen checkout and no APK
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          "$RUNNER_TEMP/v7-py/bin/python" ci/v7_reference_check.py --print-source-fingerprint >"$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt" 2>"$RUNNER_TEMP/v7-reports/source-fingerprint-after.log"
-          cmp "$RUNNER_TEMP/v7-reports/source-fingerprint.txt" "$RUNNER_TEMP/v7-reports/source-fingerprint-after.txt"
-          git diff --quiet HEAD -- .
-          for module in app diagnostics reminderdata; do
-            if [ -d "$module/build" ]; then
-              test -z "$(find "$module/build" -type f -name '*.apk' -print -quit)"
-            fi
-          done
-          echo "Frozen source verified; no APK generated."
-          test "${{ steps.integrity.outcome }}" = success
-          test "${{ steps.derived.outcome }}" = success
-          test "${{ steps.regression.outcome }}" = success
-      - name: Encrypt detailed logs
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/v7-reports"
-          cat >"$RUNNER_TEMP/v7-cert.pem" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
-          BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
-          Fw0yNjEyMjExNTM5NTlaFw0yNzAxMjAxNTM5NTlaMCoxKDAmBgNVBAMMH05lemFi
-          dWRrYSBWNyByZXZpZXcgMjAyNjEyMjEgUjIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
-          jwAwggGKAoIBgQDjZyaiDTeKJNh0HaKyQEJkEJsfTQAQIqVcGMGGv+egStuKEDl6
-          if+YIpv8O/wyx+JAzLC7O/phryF7BtYDsn2N4HjHSIINxli3Z5QTsNgRz5UMuXiQ
-          mMofDkqpow4Vu/VxjlkAukzrQvEMhs/6kngG4gX9qHTzeT1YdCraskzlNH8tU9pW
-          BzviBNz0s/I8uSnH2uGVfeoA0G/ehWxGQkOYtQNknGDVtwo3AUMyrP9QVQJivSmX
-          FSlRo+KpezinuTsb82tNvyW9xPFFsp18+k83sVxG54FjkEwIDsohpjwUZKtSFaLA
-          0XHNem9GJ08PiQD3NBymfcS2CKFBJnBOTDN+oR12jW7HppZrwgXWABlIcl+D0otW
-          AuEc5x5uP79RTWGHgtyohy3Fppy74IoH5exlcvpDBXcgwYF7g4QwQlUgXenmnfHF
-          ZB9svEE2Qn9BydOi65+sDRXQrz4qOjhjk0W04j49WRnfP6kK65t0DCq+gr9lp96E
-          xmI6jefzgfqSz4cCAwEAAaNTMFEwHQYDVR0OBBYEFINoEIqtSXzD4PuuitItCIkH
-          A1NkMB8GA1UdIwQYMBaAFINoEIqtSXzD4PuuitItCIkHA1NkMA8GA1UdEwEB/wQF
-          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHXZLNhmBHMeiCtQHKrkC9qq4eKWC8G0
-          jEjy939eZlkbEwFkV623Z2eo18Af9jrLWJyI1j4uU0+SN5/86dRidMRS7O8HGcBE
-          uis7dhHSBlbyqnZScAeZgfjsFUlo0XFhwecgEQPy/+GuA1EMrbGRFP9X3IFXZ4u8
-          NrsApTp9JpKs4HNYCnfSwBc77Tu89pElymSRM7RhfIgxNAS+f/gMXghvd5wUMmWr
-          hvMDM8aZai/3HBzjAxKaw/qzKYTe+vAvG1I/Ww5VZoUQzIwc98MUNT6VO/lB2sx4
-          hFQezEQrp/QdJ/e4DCRGMIoP7pvCRat3Xc/lVcAqYZ5ZsetPMDyrGDmYPAIUn+eF
-          gG7JP6Z4JTFgqTvXa6bxeFRts+JPOKQiR6+bg73QQHPDt3onavy4O5evZ8CgD6+l
-          epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
-          yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
-          -----END CERTIFICATE-----
-          CERT
-          printf '%s\n' "$SOURCE_SHA" >"$RUNNER_TEMP/v7-reports/source-sha.txt"
-          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/v7-plaintext.tar.gz" v7-reports
-          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/v7-plaintext.tar.gz" -outform DER -out "$RUNNER_TEMP/v7-report.cms" "$RUNNER_TEMP/v7-cert.pem"
-          test -s "$RUNNER_TEMP/v7-report.cms"
-          rm -f "$RUNNER_TEMP/v7-plaintext.tar.gz"
-      - name: Upload encrypted test evidence only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: scoped-android-verification-encrypted
-          path: ${{ runner.temp }}/v7-report.cms
-          compression-level: 0
-          retention-days: 3
           if-no-files-found: error
