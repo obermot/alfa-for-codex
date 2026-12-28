@@ -1,4 +1,4 @@
-name: Diagnostic 037 repair reproduction - NO APK
+name: Diagnostic 037 repair scoped checks - NO APK
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SOURCE_SHA: dcc86c65ce28eb020802edf492a09309959f6969
+      SOURCE_SHA: 518cfb658e24e7f33619c04a7b23dbbd4d37fb0f
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: dcc86c65ce28eb020802edf492a09309959f6969
+          ref: 518cfb658e24e7f33619c04a7b23dbbd4d37fb0f
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -250,7 +250,7 @@ jobs:
                   if failure is None: failure=case.find('error')
                   if failure is None: continue
                   message=failure.get('message','')
-                  codes={'Empty caret must have positive height':'CURSOR_ZERO','Empty and filled cursor layout height':'CURSOR_HEIGHT','Empty and filled cursor layout vertical centre':'CURSOR_CENTER','header arrow axis':'MELODY_AXIS'}
+                  codes={'BACKUP_MEDIA_UNSUPPORTED':'URL_BACKUP_REJECTED','RESTORE_MISSING_ROWS_VERIFIED':'URL_RESTORE_UNCONFIRMED','Empty caret must have positive height':'CURSOR_ZERO','Empty and filled cursor layout height':'CURSOR_HEIGHT','Empty and filled cursor layout vertical centre':'CURSOR_CENTER','header arrow axis':'MELODY_AXIS'}
                   code=next((code for prefix,code in codes.items() if prefix in message),'OTHER')
                   print('FAILED_ORDINAL',ordinals.get((case.get('classname'),case.get('name')),0),code)
           expected=set(map(tuple,spec['identities']))
