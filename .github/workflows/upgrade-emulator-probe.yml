@@ -1,0 +1,57 @@
+name: Isolated stock Android boot and ADB qualification - NO APK
+on:
+  push:
+    branches:
+      - assistant/upgrade-emulator-probe-20261228
+    paths:
+      - .github/workflows/upgrade-emulator-probe.yml
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Qualify stock emulator using absolute SDK paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          SDK="${ANDROID_HOME:?SDK path unavailable}"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/upgrade-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME" "$RUNNER_TEMP/upgrade-probe"
+          ADB="$SDK/platform-tools/adb"
+          EMU="$SDK/emulator/emulator"
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-30;google_apis;x86_64' >"$RUNNER_TEMP/upgrade-probe/setup.log" 2>&1
+          test -x "$ADB"
+          test -x "$EMU"
+          "$ADB" version
+          "$EMU" -accel-check
+          "$ADB" start-server
+          printf 'no\n' | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd --force --name upgrade-stock --package 'system-images;android-30;google_apis;x86_64' --device pixel_2 >>"$RUNNER_TEMP/upgrade-probe/setup.log" 2>&1
+          "$EMU" -avd upgrade-stock -port 5554 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on -memory 3072 -cores 2 -no-snapshot -timezone UTC -camera-back none -camera-front none >"$RUNNER_TEMP/upgrade-probe/emulator.log" 2>&1 &
+          pid=$!
+          trap '"$ADB" -s emulator-5554 emu kill >/dev/null 2>&1 || true; kill "$pid" 2>/dev/null || true' EXIT
+          timeout 180 "$ADB" -s emulator-5554 wait-for-device
+          boot=0
+          for attempt in $(seq 1 72); do
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            state=$(timeout 10 "$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+            if [ "$state" = 1 ]; then boot=1; break; fi
+            sleep 5
+          done
+          test "$boot" = 1
+          test "$("$ADB" -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" = 30
+          timeout 30 "$ADB" -s emulator-5554 shell pm list packages >"$RUNNER_TEMP/upgrade-probe/stock-packages.txt"
+          test -s "$RUNNER_TEMP/upgrade-probe/stock-packages.txt"
+          echo 'STOCK_EMULATOR_BOOT_ADB_PACKAGE_MANAGER_PASS; NO APK; NO PRIVATE DATA'
+      - name: Retain only stock environment diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-stock-emulator-probe
+          path: ${{ runner.temp }}/upgrade-probe
+          retention-days: 3
+          if-no-files-found: warn
