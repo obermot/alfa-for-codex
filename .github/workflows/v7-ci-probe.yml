@@ -2,21 +2,21 @@ name: Scoped Android verification - NO APK
 on:
   push:
     branches:
-      - assistant/rebuild-035-data-guard-diagcore
+      - assistant/rebuild-035-data-guard-diagcore-v2
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: rebuild-035-data-guard-diagcore
+  group: rebuild-035-data-guard-diagcore-v2
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 1adc8f1911bda04ac96d42d1f27aeaaa6a43b666
+      SOURCE_SHA: 13f221599a31f7f4265eb59490133389bd61b264
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 1adc8f1911bda04ac96d42d1f27aeaaa6a43b666
+          ref: 13f221599a31f7f4265eb59490133389bd61b264
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
