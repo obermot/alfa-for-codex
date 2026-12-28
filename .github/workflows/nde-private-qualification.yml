@@ -14,7 +14,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/NDE-framework
-          ref: 66059e842a4fcd6872a80c2fae895038d7e47078
+          ref: d5769fe63f8288d65c43d75fc5f81302805cca72
           token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-private
@@ -28,8 +28,9 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           cd "$GITHUB_WORKSPACE/nde-private"
-          test "$(git rev-parse HEAD)" = 66059e842a4fcd6872a80c2fae895038d7e47078
+          test "$(git rev-parse HEAD)" = d5769fe63f8288d65c43d75fc5f81302805cca72
           root="$PWD"
+          test "$(git hash-object tools/release-guard/isolation-pilot/probe_trusted_mount.py)" = 37ced7e08556eb5741f3c6eb7339e4947b7fb546
           if ! python3 -m venv "$RUNNER_TEMP/nde-venv" >"$reports/environment.log" 2>&1; then
             echo 'ENVIRONMENT BLOCKED'; exit 1
           fi
@@ -69,7 +70,7 @@ jobs:
           pilot integration 17 BOUNDED_INTEGRATION_PASS controls "$py" -B integration-pilot/probe_integration.py
           pilot dependencies 11 BOUNDED_LOCAL_PASS checks "$py" -B dependency-cache-pilot/probe_dependency_cache.py
           pilot evidence 29 BOUNDED_LOCAL_PASS controls "$py" -B evidence-trust-pilot/probe_evidence_trust.py
-          pilot isolation 11 BOUNDED_LOCAL_PASS isolation sudo -n "$py" -B "$root/tools/release-guard/isolation-pilot/probe_build_isolation.py"
+          pilot isolation 11 BOUNDED_LOCAL_PASS isolation sudo -n /usr/bin/python3 -B "$root/tools/release-guard/isolation-pilot/probe_trusted_mount.py"
           echo "QUALIFICATION_RESULT $failed (0 means all bounded controls passed; no APK)"
           exit "$failed"
       - name: Encrypt detailed qualification logs
