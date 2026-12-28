@@ -2,21 +2,21 @@ name: Scoped Android verification - NO APK
 on:
   push:
     branches:
-      - assistant/rebuild-035-memo-commit-after
+      - assistant/rebuild-035-startup-read-safety
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: rebuild-035-memo-commit-after
+  group: rebuild-035-startup-read-safety
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 786cc916bfb39e718ca8fd97ebb5ca85aef96fd1
+      SOURCE_SHA: 17a9beb44de3a2cb15b453a78dbc6637a180cd31
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 786cc916bfb39e718ca8fd97ebb5ca85aef96fd1
+          ref: 17a9beb44de3a2cb15b453a78dbc6637a180cd31
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -270,7 +270,7 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git fetch --no-tags --depth=1 origin 61208c525d864023d8f8d14dd81bed94ecae7c98 a4942ac4ac0fae506d2abdf8ffdedc674edd162f f44898864742b12850051efb69276f7720a33ebe >"$RUNNER_TEMP/v7-reports/nde-history.log" 2>&1
           echo "Exact historical source objects available; guard unchanged."
-      - name: Verify memo commit boundary and protected controls - 19 exact tests
+      - name: Verify adapted startup read isolation - 138 exact tests
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
@@ -278,7 +278,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 docs/rebuild-035-038/run_memo_commit_alpha.py
+          python3 docs/rebuild-035-038/run_startup_read_alpha.py
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
