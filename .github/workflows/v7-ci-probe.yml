@@ -2,21 +2,21 @@ name: Scoped Android verification - NO APK
 on:
   push:
     branches:
-      - assistant/rebuild-035-038-diagnostic-ui-check
+      - assistant/rebuild-035-memo-commit-before
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: rebuild-035-038-diagnostic-ui-check
+  group: rebuild-035-memo-commit-before
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: d0f5dec6a09c4b931f3a117a382b5f8e4df451da
+      SOURCE_SHA: e0cfc3fb3243d916d108736404c5528c9627cd09
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: d0f5dec6a09c4b931f3a117a382b5f8e4df451da
+          ref: e0cfc3fb3243d916d108736404c5528c9627cd09
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -270,7 +270,7 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git fetch --no-tags --depth=1 origin 61208c525d864023d8f8d14dd81bed94ecae7c98 a4942ac4ac0fae506d2abdf8ffdedc674edd162f f44898864742b12850051efb69276f7720a33ebe >"$RUNNER_TEMP/v7-reports/nde-history.log" 2>&1
           echo "Exact historical source objects available; guard unchanged."
-      - name: Verify diagnostic interface, Downloads and privacy - 66 exact tests
+      - name: Verify memo commit boundary and protected controls - 19 exact tests
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
@@ -278,7 +278,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 docs/rebuild-035-038/run_diag_ui_alpha.py
+          python3 docs/rebuild-035-038/run_memo_commit_alpha.py
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
