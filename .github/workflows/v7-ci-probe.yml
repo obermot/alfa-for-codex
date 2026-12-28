@@ -2,21 +2,21 @@ name: Scoped Android verification - NO APK
 on:
   push:
     branches:
-      - assistant/postwrite-037-investigation-verification
+      - assistant/regression-037-observer-calibration-chatgpt
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: postwrite-037-investigation-verification
+  group: regression-037-observer-calibration-chatgpt
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: d3da74d496aa49d8dddcfb1809a40602426f1312
+      SOURCE_SHA: b8a6a1399d6b2878b9cf1f0b646f73dfe30d6934
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: d3da74d496aa49d8dddcfb1809a40602426f1312
+          ref: b8a6a1399d6b2878b9cf1f0b646f73dfe30d6934
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -270,7 +270,7 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git fetch --no-tags --depth=1 origin 61208c525d864023d8f8d14dd81bed94ecae7c98 a4942ac4ac0fae506d2abdf8ffdedc674edd162f f44898864742b12850051efb69276f7720a33ebe >"$RUNNER_TEMP/v7-reports/nde-history.log" 2>&1
           echo "Exact historical source objects available; guard unchanged."
-      - name: Run exact five-test post-write research
+      - name: Calibrate native SQLite lock observer - two controls
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
@@ -278,7 +278,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 docs/postwrite-037-investigation/run_targeted_alpha.py
+          python3 docs/regression-037-investigation/observer-controls/run_alpha.py
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
