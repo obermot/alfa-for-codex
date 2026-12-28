@@ -1,14 +1,14 @@
-name: Full Android functional qualification - NO APK
+name: Full Android graph-only isolation preflight - NO APK OR TESTS
 on:
   push:
-    branches: [assistant/nde-android-full-20261228]
+    branches: [assistant/nde-android-graph-preflight-20261228]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
       - name: Checkout exact private NDE qualification
         uses: actions/checkout@v4
@@ -40,14 +40,44 @@ jobs:
           cd "$nde"
           test "$(git hash-object tools/release-guard/android-pilot/qualify_full.sh)" = 69b56be708595b68d762fc6b9a148dd8fd60b703
           test "$(git hash-object tools/release-guard/android-pilot/verify_full.py)" = 3cc2cc1bc1b77a0bf496d22805fb04d7bfaf90f9
-          if ! bash -n tools/release-guard/android-pilot/qualify_full.sh >"$reports/syntax.log" 2>&1; then
-            echo 'QUALIFICATION SYNTAX BLOCKED'; exit 1
+          # Exact historical script, instrumented only in temporary copy.
+          python3 -B - "$reports" <<'PY'
+          import pathlib,sys
+          r=pathlib.Path(sys.argv[1])
+          s=pathlib.Path("tools/release-guard/android-pilot/qualify_full.sh").read_text()
+          def change(old,new):
+              global s
+              assert s.count(old)==1
+              s=s.replace(old,new)
+          change('git -C "$product" archive', 'echo NDE_PHASE_ARCHIVE_STARTED\ngit -C "$product" archive')
+          change('python3 -B "$here/verify_full.py" snapshot "$product" "$root/source" >"$reports/snapshot-before.json"', 'echo NDE_PHASE_SNAPSHOT_STARTED\npython3 -B "$here/verify_full.py" snapshot "$product" "$root/source" >"$reports/snapshot-before.json"')
+          change('curl --fail --silent', 'echo NDE_PHASE_GRADLE_DOWNLOAD_STARTED\ncurl --fail --silent')
+          change('unzip -q "$root/gradle.zip" -d "$root"', 'unzip -q "$root/gradle.zip" -d "$root"\necho NDE_PHASE_GRADLE_READY')
+          change('rc=0\nsudo -n /usr/bin/unshare', 'echo NDE_PHASE_WORKER_STARTED\nrc=0\nsudo -n /usr/bin/unshare')
+          change('exec "$root/gradle-8.13/bin/gradle" --no-daemon', 'exec "$root/gradle-8.13/bin/gradle" --dry-run --no-daemon')
+          start=s.index('test "$rc" -eq 0 ||')
+          assert s.count('ANDROID_FUNCTIONAL PASS 1912/1912')==1
+          s=s[:start]+'''echo "NDE_PHASE_GRADLE_EXIT $rc"
+          if grep -qx 'WORKER_ISOLATION_VERIFIED' "$reports/gradle.log"; then
+              echo NDE_PHASE_WORKER_ISOLATION_VERIFIED
           fi
-          if ! bash tools/release-guard/android-pilot/qualify_full.sh "$nde" "$product" "$reports" >"$reports/qualification.log" 2>&1; then
-            echo 'ANDROID_QUALIFICATION BLOCKED; encrypted details retained'
-            exit 1
-          fi
-          echo 'ANDROID_QUALIFICATION PASS 1912/1912; exact JUnit identities; readonly source; NO APK'
+          test "$rc" -eq 0
+          grep -qx 'WORKER_ISOLATION_VERIFIED' "$reports/gradle.log"
+          for module in app diagnostics reminderdata; do
+              grep -Eq "^:$module:testDebugUnitTest SKIPPED[[:space:]]*$" "$reports/gradle.log"
+          done
+          test -z "$(find "$root/work/output" -type f -name '*.apk' -print -quit)"
+          echo NDE_PHASE_GRAPH_ONLY_PASS
+          '''
+          (r/"graph-only.sh").write_text(s)
+          PY
+          bash -n "$reports/graph-only.sh" >"$reports/syntax.log" 2>&1
+          rc=0
+          bash "$reports/graph-only.sh" "$nde" "$product" "$reports" >"$reports/qualification.log" 2>&1 || rc=$?
+          grep -E '^(NDE_PHASE_(ARCHIVE_STARTED|SNAPSHOT_STARTED|GRADLE_DOWNLOAD_STARTED|GRADLE_READY|WORKER_STARTED|WORKER_ISOLATION_VERIFIED|GRAPH_ONLY_PASS|GRADLE_EXIT [0-9]+)|CONTROL exact_snapshot_(before|after) PASS)$' "$reports/qualification.log" || true
+          printf 'NDE_GRAPH_PREFLIGHT_EXIT %s\n' "$rc"
+          test "$rc" -eq 0
+          echo 'NDE_GRAPH_PREFLIGHT PASS; no test actions executed; no APK'
       - name: Encrypt detailed qualification logs
         if: always()
         shell: bash
@@ -90,8 +120,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nde-android-full-encrypted
+          name: nde-android-graph-preflight-encrypted
           path: ${{ runner.temp }}/nde-proof.cms
           compression-level: 0
-          retention-days: 7
+          retention-days: 90
           if-no-files-found: error
