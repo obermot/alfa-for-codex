@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 1904494453f0f81cc265ed2d594110f87928e786
+      SOURCE_SHA: 5ac64d93b45610f17c558280c9dd932b9b8fe55f
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 1904494453f0f81cc265ed2d594110f87928e786
+          ref: 5ac64d93b45610f17c558280c9dd932b9b8fe55f
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -270,7 +270,7 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git fetch --no-tags --depth=1 origin 61208c525d864023d8f8d14dd81bed94ecae7c98 a4942ac4ac0fae506d2abdf8ffdedc674edd162f f44898864742b12850051efb69276f7720a33ebe >"$RUNNER_TEMP/v7-reports/nde-history.log" 2>&1
           echo "Exact historical source objects available; guard unchanged."
-      - name: Verify native compact alarm initial frame - 31 tests including data guard and visual context probe
+      - name: Verify stationary short editors - 34 tests including data guard
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
@@ -278,7 +278,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 docs/rebuild-035-038/run_adapt_native_frame_alpha.py
+          python3 docs/rebuild-035-038/run_adapt_stationary_editor_alpha.py
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
