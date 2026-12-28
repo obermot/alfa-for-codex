@@ -2,7 +2,7 @@ name: Scoped Android verification - NO APK
 on:
   push:
     branches:
-      - assistant/rebuild-035-038-diagnostic-core
+      - assistant/rebuild-035-data-guard-diagcore
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 4d4b5bedea40caa1f4482f16c6fbd1c2bdf75957
+      SOURCE_SHA: 1adc8f1911bda04ac96d42d1f27aeaaa6a43b666
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 4d4b5bedea40caa1f4482f16c6fbd1c2bdf75957
+          ref: 1adc8f1911bda04ac96d42d1f27aeaaa6a43b666
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -270,7 +270,7 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git fetch --no-tags --depth=1 origin 61208c525d864023d8f8d14dd81bed94ecae7c98 a4942ac4ac0fae506d2abdf8ffdedc674edd162f f44898864742b12850051efb69276f7720a33ebe >"$RUNNER_TEMP/v7-reports/nde-history.log" 2>&1
           echo "Exact historical source objects available; guard unchanged."
-      - name: Verify diagnostic core only - 99 exact tests
+      - name: Run identical seeded data preservation guard
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
@@ -278,7 +278,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 docs/rebuild-035-038/run_core_alpha.py
+          python3 docs/rebuild-035-038/run_data_guard_alpha.py
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
