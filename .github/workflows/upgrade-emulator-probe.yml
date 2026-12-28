@@ -1,4 +1,4 @@
-name: Isolated stock Android boot and ADB qualification - NO APK
+name: Real original signed 136 to 137 upgrade investigation - NO BUILD
 on:
   push:
     branches:
@@ -10,9 +10,46 @@ permissions:
 jobs:
   qualify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
-      - name: Qualify stock emulator using absolute SDK paths
+      - name: Retrieve exact private APK inputs and probe
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/nezabudka-for-codex
+          ref: 0a9cde8529445b04871503370df12229d3567906
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          persist-credentials: false
+          path: private-input
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /downloads/Nezabudka-0.1.37-test.apk
+            /docs/releases/0.1.36/upgrade-input/Nezabudka-036-from-037(1).zst
+            /docs/releases/0.1.36/upgrade-input/upgrade_probe.py
+      - name: Recover exact originals and verify signature and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$GITHUB_WORKSPACE/private-input"
+          OUT="$RUNNER_TEMP/upgrade-originals"
+          mkdir -p "$OUT"
+          test "$(git -C "$ROOT" rev-parse HEAD)" = 0a9cde8529445b04871503370df12229d3567906
+          cp "$ROOT/downloads/Nezabudka-0.1.37-test.apk" "$OUT/137.apk"
+          cp "$ROOT/docs/releases/0.1.36/upgrade-input/Nezabudka-036-from-037(1).zst" "$OUT/036.zst"
+          test "$(sha256sum "$OUT/137.apk" | cut -d' ' -f1)" = 34e7fddd4122a7f88445e980d57428a7dc1312a3caa0649e5cf7d1f8b165d825
+          test "$(sha256sum "$OUT/036.zst" | cut -d' ' -f1)" = c89007727fc0dc1d69ef84e549a36ebe94674aeff2bd78dbca5ca46c6144ea5c
+          if ! command -v zstd >/dev/null; then sudo apt-get install -y zstd >/dev/null; fi
+          zstd -d --patch-from="$OUT/137.apk" "$OUT/036.zst" -o "$OUT/136.apk" >"$OUT/reconstruct.log" 2>&1
+          test "$(sha256sum "$OUT/136.apk" | cut -d' ' -f1)" = 30c3da49584b745128fe2727485572588edbd30e20a4ebb1d1a974bbe0d7a680
+          BT=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          test -x "$BT"
+          for v in 136 137; do
+            "$BT" verify --print-certs "$OUT/$v.apk" >"$OUT/signature-$v.txt" 2>&1
+            grep -Fx 'Signer #1 certificate SHA-256 digest: b70ad07d42f80f9b6658b6a0f2148c9159211c1feb3600e85df9a47e934756a1' "$OUT/signature-$v.txt" >/dev/null
+            "${BT%/*}/aapt" dump badging "$OUT/$v.apk" >"$OUT/manifest-$v.txt" 2>&1
+            grep -F "package: name='com.nezabudka.preview' versionCode='$v'" "$OUT/manifest-$v.txt" >/dev/null
+          done
+          echo 'EXACT_ORIGINAL_APKS_HASH_SIGNATURE_VERSION_PASS'
+      - name: Start qualified stock emulator and perform actual update
         shell: bash
         run: |
           set -euo pipefail
@@ -46,12 +83,17 @@ jobs:
           test "$("$ADB" -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" = 30
           timeout 30 "$ADB" -s emulator-5554 shell pm list packages >"$RUNNER_TEMP/upgrade-probe/stock-packages.txt"
           test -s "$RUNNER_TEMP/upgrade-probe/stock-packages.txt"
-          echo 'STOCK_EMULATOR_BOOT_ADB_PACKAGE_MANAGER_PASS; NO APK; NO PRIVATE DATA'
-      - name: Retain only stock environment diagnostics
+          echo 'STOCK_EMULATOR_BOOT_ADB_PACKAGE_MANAGER_PASS'
+          export UPGRADE_ADB="$ADB"
+          export UPGRADE_RESULT_DIR="$RUNNER_TEMP/upgrade-private-result"
+          python3 -B "$GITHUB_WORKSPACE/private-input/docs/releases/0.1.36/upgrade-input/upgrade_probe.py" "$RUNNER_TEMP/upgrade-originals/136.apk" "$RUNNER_TEMP/upgrade-originals/137.apk"
+      - name: Retain only sanitized summary and stock emulator diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: upgrade-stock-emulator-probe
-          path: ${{ runner.temp }}/upgrade-probe
+          path: |
+            ${{ runner.temp }}/upgrade-probe
+            ${{ runner.temp }}/upgrade-private-result/summary.json
           retention-days: 3
           if-no-files-found: warn
