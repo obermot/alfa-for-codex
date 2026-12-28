@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 0a9cde8529445b04871503370df12229d3567906
+          ref: b03e8be6ea5d4985daf9ca85abcbfe09d3699cbd
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           path: private-input
@@ -32,7 +32,7 @@ jobs:
           ROOT="$GITHUB_WORKSPACE/private-input"
           OUT="$RUNNER_TEMP/upgrade-originals"
           mkdir -p "$OUT"
-          test "$(git -C "$ROOT" rev-parse HEAD)" = 0a9cde8529445b04871503370df12229d3567906
+          test "$(git -C "$ROOT" rev-parse HEAD)" = b03e8be6ea5d4985daf9ca85abcbfe09d3699cbd
           cp "$ROOT/downloads/Nezabudka-0.1.37-test.apk" "$OUT/137.apk"
           cp "$ROOT/docs/releases/0.1.36/upgrade-input/Nezabudka-036-from-037(1).zst" "$OUT/036.zst"
           check_hash() {
@@ -65,38 +65,6 @@ jobs:
             echo "PACKAGE_VERSION_PASS_$v"
           done
           echo 'EXACT_ORIGINAL_APKS_HASH_SIGNATURE_VERSION_PASS'
-      - name: Automatically archive verified original in private GitHub
-        env:
-          ARCHIVE_AUTH: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          ROOT="$GITHUB_WORKSPACE/private-input"
-          target=refs/heads/archive/signed-apks
-          expected=0a9cde8529445b04871503370df12229d3567906
-          dest=downloads/Nezabudka-0.1.36-test.apk
-          test "$(git -C "$ROOT" rev-parse HEAD)" = "$expected"
-          test "$(git -C "$ROOT" remote get-url origin)" = https://github.com/obermot/nezabudka-for-codex
-          export GIT_TERMINAL_PROMPT=0
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
-          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$ARCHIVE_AUTH" | base64 -w0)"
-          remote=$(git -C "$ROOT" ls-remote origin "$target" 2>/dev/null | cut -f1) || { echo ARCHIVE_READ_BLOCKED; exit 0; }
-          if [ "$remote" != "$expected" ]; then echo ARCHIVE_HEAD_CHANGED_NO_WRITE; exit 0; fi
-          if git -C "$ROOT" cat-file -e "HEAD:$dest" 2>/dev/null; then echo ARCHIVE_DEST_ALREADY_EXISTS_NO_WRITE; exit 0; fi
-          cp "$RUNNER_TEMP/upgrade-originals/136.apk" "$ROOT/$dest"
-          git -C "$ROOT" add --sparse -f -- "$dest"
-          test "$(git -C "$ROOT" diff --cached --name-only)" = "$dest"
-          git -C "$ROOT" -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Archive verified original 0.1.36 without rebuild [skip ci]' >"$RUNNER_TEMP/archive-commit.log" 2>&1
-          if ! git -C "$ROOT" push origin "HEAD:$target" >"$RUNNER_TEMP/archive-push.log" 2>&1; then
-            echo ARCHIVE_WRITE_BLOCKED_EXISTING_TOKEN_OR_REPO_POLICY
-            exit 0
-          fi
-          head=$(git -C "$ROOT" rev-parse HEAD)
-          git -C "$ROOT" fetch --no-tags origin "$target" >"$RUNNER_TEMP/archive-fetch.log" 2>&1 || { echo ARCHIVE_READBACK_BLOCKED; exit 0; }
-          test "$(git -C "$ROOT" rev-parse FETCH_HEAD)" = "$head"
-          test "$(git -C "$ROOT" show "FETCH_HEAD:$dest" | sha256sum | cut -d' ' -f1)" = 30c3da49584b745128fe2727485572588edbd30e20a4ebb1d1a974bbe0d7a680
-          echo "PRIVATE_ARCHIVE_READBACK_PASS commit=$head"
       - name: Start qualified stock emulator and perform actual update
         shell: bash
         run: |
@@ -143,5 +111,51 @@ jobs:
           path: |
             ${{ runner.temp }}/upgrade-probe
             ${{ runner.temp }}/upgrade-private-result/summary.json
+          retention-days: 3
+          if-no-files-found: warn
+
+      - name: Encrypt private UI failure observations and synthetic snapshots
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -d "$RUNNER_TEMP/upgrade-private-result" || exit 0
+          cat >"$RUNNER_TEMP/v7-cert.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIENTCCAp2gAwIBAgIUMAzXIDRi1J9ZQE7G7CiqMpZ10/MwDQYJKoZIhvcNAQEL
+          BQAwKjEoMCYGA1UEAwwfTmV6YWJ1ZGthIFY3IHJldmlldyAyMDI2MTIyMSBSMjAe
+          Fw0yNjEyMjExNTM5NTlaFw0yNzAxMjAxNTM5NTlaMCoxKDAmBgNVBAMMH05lemFi
+          dWRrYSBWNyByZXZpZXcgMjAyNjEyMjEgUjIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
+          jwAwggGKAoIBgQDjZyaiDTeKJNh0HaKyQEJkEJsfTQAQIqVcGMGGv+egStuKEDl6
+          if+YIpv8O/wyx+JAzLC7O/phryF7BtYDsn2N4HjHSIINxli3Z5QTsNgRz5UMuXiQ
+          mMofDkqpow4Vu/VxjlkAukzrQvEMhs/6kngG4gX9qHTzeT1YdCraskzlNH8tU9pW
+          BzviBNz0s/I8uSnH2uGVfeoA0G/ehWxGQkOYtQNknGDVtwo3AUMyrP9QVQJivSmX
+          FSlRo+KpezinuTsb82tNvyW9xPFFsp18+k83sVxG54FjkEwIDsohpjwUZKtSFaLA
+          0XHNem9GJ08PiQD3NBymfcS2CKFBJnBOTDN+oR12jW7HppZrwgXWABlIcl+D0otW
+          AuEc5x5uP79RTWGHgtyohy3Fppy74IoH5exlcvpDBXcgwYF7g4QwQlUgXenmnfHF
+          ZB9svEE2Qn9BydOi65+sDRXQrz4qOjhjk0W04j49WRnfP6kK65t0DCq+gr9lp96E
+          xmI6jefzgfqSz4cCAwEAAaNTMFEwHQYDVR0OBBYEFINoEIqtSXzD4PuuitItCIkH
+          A1NkMB8GA1UdIwQYMBaAFINoEIqtSXzD4PuuitItCIkHA1NkMA8GA1UdEwEB/wQF
+          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHXZLNhmBHMeiCtQHKrkC9qq4eKWC8G0
+          jEjy939eZlkbEwFkV623Z2eo18Af9jrLWJyI1j4uU0+SN5/86dRidMRS7O8HGcBE
+          uis7dhHSBlbyqnZScAeZgfjsFUlo0XFhwecgEQPy/+GuA1EMrbGRFP9X3IFXZ4u8
+          NrsApTp9JpKs4HNYCnfSwBc77Tu89pElymSRM7RhfIgxNAS+f/gMXghvd5wUMmWr
+          hvMDM8aZai/3HBzjAxKaw/qzKYTe+vAvG1I/Ww5VZoUQzIwc98MUNT6VO/lB2sx4
+          hFQezEQrp/QdJ/e4DCRGMIoP7pvCRat3Xc/lVcAqYZ5ZsetPMDyrGDmYPAIUn+eF
+          gG7JP6Z4JTFgqTvXa6bxeFRts+JPOKQiR6+bg73QQHPDt3onavy4O5evZ8CgD6+l
+          epkfdHU7ZI/JPrYHmaFh3H9qEJktoM7j/a2rCdR2FDDP+PE88KX/VEzhkKqp5arZ
+          yy6APpFMwuXAMDwlKO72dPkUxZzVwTzI9w==
+          -----END CERTIFICATE-----
+          CERT
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/upgrade-private.tar.gz" upgrade-private-result
+          openssl cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/upgrade-private.tar.gz" -outform DER -out "$RUNNER_TEMP/upgrade-private.cms" "$RUNNER_TEMP/v7-cert.pem"
+          rm -f "$RUNNER_TEMP/upgrade-private.tar.gz"
+      - name: Retain encrypted private evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-encrypted-evidence
+          path: ${{ runner.temp }}/upgrade-private.cms
           retention-days: 3
           if-no-files-found: warn
