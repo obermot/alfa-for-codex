@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: dd85439950473bcd1aa374e9fea716f19b046dba
+      SOURCE_SHA: 72044faa2c73a854be374644545dc59fad4fd0b0
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: dd85439950473bcd1aa374e9fea716f19b046dba
+          ref: 72044faa2c73a854be374644545dc59fad4fd0b0
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -250,9 +250,38 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
+      - name: Verify repaired clock ambiguity and protected voice neighbors before full regression
+        id: clock_repair
+        continue-on-error: true
+        if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          reports="$RUNNER_TEMP/v7-reports"
+          gradle --no-daemon --console=plain --max-workers=2 --init-script "$RUNNER_TEMP/v7-ksp.init.gradle" :app:testDebugUnitTest --tests 'com.nezabudka.testharness.FinalMultipleClockTimesTest' --tests 'com.nezabudka.testharness.FinalRepeatDayPartParityTest' --tests 'com.nezabudka.testharness.FinalVoiceDelegate036Test' --tests 'com.nezabudka.testharness.FinalVoiceTemporalBoundaryTest' --tests 'com.nezabudka.testharness.FinalFlexibleTemporalFeedbackTest' >"$reports/clock-repair.log" 2>&1 || { echo "Targeted clock repair failed; no full regression or APK."; exit 1; }
+          mkdir -p "$reports/clock-repair"
+          cp -a app/build/test-results/testDebugUnitTest/. "$reports/clock-repair/"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os,xml.etree.ElementTree as ET
+          root=Path(os.environ['RUNNER_TEMP'])/'v7-reports'/'clock-repair'
+          rows={}
+          for f in root.glob('TEST-*.xml'):
+              for c in ET.parse(f).getroot().findall('testcase'):
+                  k=(c.attrib['classname'],c.attrib['name'])
+                  assert k not in rows and not any(c.find(tag) is not None for tag in ('failure','error','skipped'))
+                  rows[k]=True
+          prefix='com.nezabudka.testharness.'
+          assert (prefix+'FinalMultipleClockTimesTest','aPastTimeDoesNotSilentlyBecomeTomorrowOrDiscardTheTask') in rows
+          assert (prefix+'FinalRepeatDayPartParityTest','dailyMarkerDoesNotShiftExplicitMinuteTimeByTwelveHours') in rows
+          assert {k[0] for k in rows}=={prefix+n for n in ('FinalMultipleClockTimesTest','FinalRepeatDayPartParityTest','FinalVoiceDelegate036Test','FinalVoiceTemporalBoundaryTest','FinalFlexibleTemporalFeedbackTest')}
+          print("Targeted clock repair PASS:",len(rows),"unique tests including both prior failures.")
+          PY
+          git diff --quiet HEAD -- .
       - name: Verify direct PDF gate and run full functional regression
         id: full
-        if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
+        if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success' && steps.clock_repair.outcome == 'success'
         continue-on-error: true
         shell: bash
         run: |
@@ -323,6 +352,7 @@ jobs:
           echo "Frozen source verified; no APK generated."
           test "${{ steps.integrity.outcome }}" = success
           test "${{ steps.derived.outcome }}" = success
+          test "${{ steps.clock_repair.outcome }}" = success
           test "${{ steps.full.outcome }}" = success
       - name: Verify frozen tested source and admit exact current license composition
         if: steps.full_gate.outcome == 'success'
@@ -345,7 +375,7 @@ jobs:
           plan=json.loads(Path('docs/releases/0.1.37/PLAN.json').read_text())
           assert plan['status']=='OWNER_AUTHORIZED_SINGLE_TEST_APK_CONDITIONAL_ON_NZ_LIC_001'
           assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['SOURCE_SHA']
-          assert git_blob(Path('docs/releases/0.1.37/PLAN.json'))=='0e29e0bf2be9f877c0dbba8b04573efe1cacbbde'
+          assert git_blob(Path('docs/releases/0.1.37/PLAN.json'))=='5eb1f32dc9dea4fb9177ab6747175c65601fe0f6'
           assert scoped_paths()==plan['current_tree'] and len(plan['current_tree'])==501
           assert all(git_blob(Path(p))==digest for p,digest in plan['test_tree'].items())
           actual_test_paths={str(p) for m in ('app','diagnostics','reminderdata') for s in ('test','androidTest') for p in (Path(m)/'src'/s).rglob('*') if p.is_file()}
