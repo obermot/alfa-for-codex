@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      SOURCE_SHA: d4767305dda25791452e133c164b471966cf5e89
+      SOURCE_SHA: 524ca741ac8c1f20913381efd06c2a7a36296306
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -134,7 +134,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: d4767305dda25791452e133c164b471966cf5e89
+          ref: 524ca741ac8c1f20913381efd06c2a7a36296306
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -226,8 +226,8 @@ jobs:
           reports="$RUNNER_TEMP/nde-real-reports"
           mkdir -p "$reports"
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          test "$(git rev-parse HEAD^{tree})" = 9150a43e6dfe53af87fcf220552beaf163470385
-          test "$(git hash-object app/build.gradle.kts)" = 13ce08486a41bb58d4a648fc59f29d401ce61bd9
+          test "$(git rev-parse HEAD^{tree})" = 42cfe10a505623c64fda532b2d8031d8e5094df2
+          test "$(git hash-object app/build.gradle.kts)" = 3044f0d5bdde20f683de590dc431043472513957
           test -z "$(git status --porcelain=v1 --untracked-files=all)"
           unset NDE_RELEASE_PYTHON NDE_RELEASE_GUARD NDE_RELEASE_CANDIDATE NDE_RELEASE_PLAN NDE_RELEASE_PLAN_SHA256 NDE_RELEASE_BEFORE NDE_RELEASE_BEFORE_SHA256 NDE_RELEASE_AFTER NDE_RELEASE_AFTER_SHA256
           # --dry-run is mandatory for every graph. No product task actions or signing.
@@ -235,6 +235,23 @@ jobs:
           unitlog="$reports/unit-graph.log"
           if ! "${gradle_cmd[@]}" :app:testDebugUnitTest >"$unitlog" 2>&1; then
             echo 'NDE_GRADLE_GRAPH UNIT BLOCKED_CONFIGURATION'
+            # Only fixed category labels; never publish raw private compiler output.
+            python3 - "$unitlog" <<'PY'
+          import sys
+          from pathlib import Path
+          text=Path(sys.argv[1]).read_text(errors='replace')
+          categories={
+              'JAVA_ACCESSOR_SHADOW':r'Unresolved reference:\s*(?:io|security|util)\b',
+              'SCRIPT_COMPILATION':r'Script compilation errors?|ScriptCompilationException|Unresolved reference:',
+              'DEPENDENCY_RESOLUTION':r'Could not resolve|Could not find|Could not GET|Could not HEAD',
+              'SDK_CONFIGURATION':r'SDK location not found|Failed to find target|SDK license',
+              'NDE_SCOPE':r'NDE-SCOPE-001 BLOCKED',
+              'TASK_GRAPH':r'Circular dependency|Could not determine the dependencies of task|Task .* not found',
+          }
+          import re
+          labels=[k for k,v in categories.items() if re.search(v,text,re.I)]
+          print('NDE_GRADLE_CONFIG_CLASS '+(','.join(labels) if labels else 'OTHER'))
+          PY
             exit 1
           fi
           grep -Fxq ':app:testDebugUnitTest SKIPPED' "$unitlog"
