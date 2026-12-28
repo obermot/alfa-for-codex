@@ -1,0 +1,28 @@
+name: Native GitHub Actions queue qualification
+on:
+  push:
+    branches: [assistant/upstream-concurrency-qualification-20261228]
+permissions:
+  contents: read
+jobs:
+  queue:
+    name: Queue control ${{ matrix.item }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item: [one, two, three]
+    concurrency:
+      group: nde-public-queue-qualification-${{ github.run_id }}
+      queue: max
+    steps:
+      - name: Confirm scheduled execution
+        env:
+          CONTROL: ${{ matrix.item }}
+        run: |
+          set -euo pipefail
+          echo "QUEUE_CONTROL_BEGIN $CONTROL"
+          sleep 15
+          echo "QUEUE_CONTROL_COMPLETE $CONTROL"
