@@ -1,0 +1,101 @@
+name: Synthetic Gradle qualification
+on:
+  push:
+    branches: [assistant/synthetic-gradle-qualification-20261228]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Qualify Gradle 8.13 and JDK 17 on a disposable fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+          work="$(mktemp -d "$RUNNER_TEMP/gradle-qualification.XXXXXX")"
+          cd "$work"
+          curl --fail --silent --show-error --location --retry 2 -o gradle.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
+          echo '20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  gradle.zip' | sha256sum -c -
+          unzip -q gradle.zip
+          gradle="$work/gradle-8.13/bin/gradle"
+          "$gradle" --version
+          export GRADLE_USER_HOME="$work/cache"
+          mkdir -p fixture/{gradle,src/main/java,repo/demo/library/1.0} library
+          cd fixture
+          cat >settings.gradle <<'EOF'
+          rootProject.name = 'synthetic-integrity'
+          EOF
+          cat >build.gradle <<'EOF'
+          plugins { id 'java' }
+          repositories { maven { url = uri('repo'); metadataSources { mavenPom(); artifact() } } }
+          dependencies { implementation 'demo:library:1.0' }
+          dependencyLocking { lockAllConfigurations() }
+          tasks.register('probe', JavaExec) {
+              dependsOn classes
+              classpath = sourceSets.main.runtimeClasspath
+              mainClass = 'Main'
+          }
+          EOF
+          cat >src/main/java/Main.java <<'EOF'
+          public class Main {
+            public static void main(String[] args) {
+              int value = Library.value();
+              if (value != 100) throw new AssertionError("Unexpected fixture value");
+              System.out.println("FIXTURE_VALUE=100");
+            }
+          }
+          EOF
+          cat >"$work/library/Library.java" <<'EOF'
+          public class Library { public static int value() { return 100; } }
+          EOF
+          javac -d "$work/library" "$work/library/Library.java"
+          jar --create --file repo/demo/library/1.0/library-1.0.jar -C "$work/library" Library.class
+          cat >repo/demo/library/1.0/library-1.0.pom <<'EOF'
+          <project><modelVersion>4.0.0</modelVersion><groupId>demo</groupId><artifactId>library</artifactId><version>1.0</version></project>
+          EOF
+          jar_sha="$(sha256sum repo/demo/library/1.0/library-1.0.jar | cut -d' ' -f1)"
+          pom_sha="$(sha256sum repo/demo/library/1.0/library-1.0.pom | cut -d' ' -f1)"
+          cat >gradle/verification-metadata.xml <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <verification-metadata xmlns="https://schema.gradle.org/dependency-verification">
+            <configuration><verify-metadata>true</verify-metadata><verify-signatures>false</verify-signatures></configuration>
+            <components><component group="demo" name="library" version="1.0">
+              <artifact name="library-1.0.jar"><sha256 value="$jar_sha"/></artifact>
+              <artifact name="library-1.0.pom"><sha256 value="$pom_sha"/></artifact>
+            </component></components>
+          </verification-metadata>
+          EOF
+          "$gradle" --no-daemon --console=plain --build-cache --write-locks probe | tee "$work/first.log"
+          grep -F 'FIXTURE_VALUE=100' "$work/first.log"
+          test -s gradle.lockfile
+          echo 'CONTROL initial_verified_build PASS'
+          "$gradle" --no-daemon --console=plain --build-cache probe | tee "$work/repeat.log"
+          grep -F ':compileJava UP-TO-DATE' "$work/repeat.log"
+          grep -F 'FIXTURE_VALUE=100' "$work/repeat.log"
+          echo 'CONTROL identical_input_up_to_date PASS'
+          "$gradle" --no-daemon --console=plain --build-cache clean probe | tee "$work/reuse.log"
+          grep -F ':compileJava FROM-CACHE' "$work/reuse.log"
+          grep -F 'FIXTURE_VALUE=100' "$work/reuse.log"
+          echo 'CONTROL verified_cache_reuse PASS'
+          "$gradle" --no-daemon --console=plain --no-build-cache --rerun-tasks probe | tee "$work/fresh.log"
+          grep -F 'FIXTURE_VALUE=100' "$work/fresh.log"
+          if grep -E ':compileJava (FROM-CACHE|UP-TO-DATE)' "$work/fresh.log"; then exit 1; fi
+          echo 'CONTROL mandatory_fresh PASS'
+          cp repo/demo/library/1.0/library-1.0.jar "$work/approved.jar"
+          # A deliberately invalid synthetic input, not a third-party library.
+          printf 'invalid synthetic archive\n' >repo/demo/library/1.0/library-1.0.jar
+          if GRADLE_USER_HOME="$work/negative-cache" "$gradle" --no-daemon --console=plain --no-build-cache --rerun-tasks probe >"$work/negative.log" 2>&1; then
+            echo 'Unexpected success for mismatched fixture'; exit 1
+          fi
+          grep -i 'dependency verification failed' "$work/negative.log"
+          echo 'CONTROL mismatched_dependency_blocked PASS'
+          cp "$work/approved.jar" repo/demo/library/1.0/library-1.0.jar
+          GRADLE_USER_HOME="$work/recovered-cache" "$gradle" --no-daemon --console=plain --no-build-cache --rerun-tasks probe | tee "$work/recovered.log"
+          grep -F 'FIXTURE_VALUE=100' "$work/recovered.log"
+          echo 'CONTROL restored_dependency PASS'
+          echo 'QUALIFICATION_SUMMARY 6/6 synthetic controls; no APK; no private source'
