@@ -19,9 +19,7 @@ jobs:
       matrix:
         include:
           - control: before
-            source: '92d7a73b69084f4072860e986ea5c5cc3be07c24'
-          - control: after
-            source: '193a3b3f817f84f7fcd6de68fad378b1be42e151'
+            source: 'd02a9b573e4817a3623d4c940b6d10c229ddbf69'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
