@@ -1,4 +1,4 @@
-name: Real original signed 136 to 137 upgrade investigation - NO BUILD
+name: Real update 136 to 137 targeted name and memo preservation - NO BUILD
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: b03e8be6ea5d4985daf9ca85abcbfe09d3699cbd
+          ref: 72af8f81bd9cdca63e51bddfb4b6723db7d368ed
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           path: private-input
@@ -24,7 +24,7 @@ jobs:
           sparse-checkout: |
             /downloads/Nezabudka-0.1.37-test.apk
             /docs/releases/0.1.36/upgrade-input/Nezabudka-036-from-037(1).zst
-            /docs/releases/0.1.36/upgrade-input/upgrade_probe.py
+            /docs/releases/0.1.36/upgrade-input/storage_upgrade_probe.py
       - name: Recover exact originals and verify signature and manifest
         shell: bash
         run: |
@@ -32,7 +32,7 @@ jobs:
           ROOT="$GITHUB_WORKSPACE/private-input"
           OUT="$RUNNER_TEMP/upgrade-originals"
           mkdir -p "$OUT"
-          test "$(git -C "$ROOT" rev-parse HEAD)" = b03e8be6ea5d4985daf9ca85abcbfe09d3699cbd
+          test "$(git -C "$ROOT" rev-parse HEAD)" = 72af8f81bd9cdca63e51bddfb4b6723db7d368ed
           cp "$ROOT/downloads/Nezabudka-0.1.37-test.apk" "$OUT/137.apk"
           cp "$ROOT/docs/releases/0.1.36/upgrade-input/Nezabudka-036-from-037(1).zst" "$OUT/036.zst"
           check_hash() {
@@ -102,7 +102,7 @@ jobs:
           echo 'STOCK_EMULATOR_BOOT_ADB_PACKAGE_MANAGER_PASS'
           export UPGRADE_ADB="$ADB"
           export UPGRADE_RESULT_DIR="$RUNNER_TEMP/upgrade-private-result"
-          python3 -B "$GITHUB_WORKSPACE/private-input/docs/releases/0.1.36/upgrade-input/upgrade_probe.py" "$RUNNER_TEMP/upgrade-originals/136.apk" "$RUNNER_TEMP/upgrade-originals/137.apk"
+          python3 -B "$GITHUB_WORKSPACE/private-input/docs/releases/0.1.36/upgrade-input/storage_upgrade_probe.py" "$RUNNER_TEMP/upgrade-originals/136.apk" "$RUNNER_TEMP/upgrade-originals/137.apk"
       - name: Retain only sanitized summary and stock emulator diagnostics
         if: always()
         uses: actions/upload-artifact@v4
