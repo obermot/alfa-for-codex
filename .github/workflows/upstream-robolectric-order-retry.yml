@@ -60,15 +60,18 @@ jobs:
                   targetCompatibility JavaVersion.VERSION_17
               }
           }
-          configurations { fixtureSdk { transitive = false } }
+          configurations {
+              fixtureSdk28 { transitive = false }
+              fixtureSdk35 { transitive = false }
+          }
           dependencies {
               testImplementation 'junit:junit:4.13.2'
               testImplementation 'org.robolectric:robolectric:4.14.1'
-              fixtureSdk 'org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7'
-              fixtureSdk 'org.robolectric:android-all-instrumented:15-robolectric-12650502-i7'
+              fixtureSdk28 'org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7'
+              fixtureSdk35 'org.robolectric:android-all-instrumented:15-robolectric-12650502-i7'
           }
           def sdk = tasks.register('prepareSdk', Sync) {
-              from configurations.fixtureSdk
+              from configurations.fixtureSdk28, configurations.fixtureSdk35
               into layout.buildDirectory.dir('fixture-sdk')
           }
           tasks.withType(Test).configureEach {
@@ -166,6 +169,13 @@ jobs:
           EOF
           mkdir evidence
           gradle="$RUNNER_TEMP/gradle-8.13/bin/gradle"
+          "$gradle" --no-daemon --no-build-cache --console=plain prepareSdk >evidence/prepare-sdk.log 2>&1
+          for artifact in android-all-instrumented-9-robolectric-4913185-2-i7.jar android-all-instrumented-15-robolectric-12650502-i7.jar; do
+            test -s "build/fixture-sdk/$artifact"
+            jar tf "build/fixture-sdk/$artifact" >/dev/null
+            sha256sum "build/fixture-sdk/$artifact" | tee -a evidence/sdk-sha256.txt
+          done
+          echo "ANDROID_SDK_PREFLIGHT PASS both required jars"
           for scenario in dirty-0 dirty-4096 dirty-0-repeat clean-0 clean-4096 retry; do
             d="$PWD/evidence/$scenario"
             mkdir "$d"
