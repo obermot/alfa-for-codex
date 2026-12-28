@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 918e01fa03cb9e0eae0ebccc4bc4dea9491364d4
+      SOURCE_SHA: 0367e6d71398648536b2ec80ee28ce3ddea823f7
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 918e01fa03cb9e0eae0ebccc4bc4dea9491364d4
+          ref: 0367e6d71398648536b2ec80ee28ce3ddea823f7
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -250,7 +250,7 @@ jobs:
           }
           GRADLE
           echo "Exact KSP and Robolectric SDK coordinates configured; shared offline SDK resolution is tested by Gradle."
-      - name: Run frozen private scoped verification
+      - name: Run frozen full functional and adaptation regression
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
@@ -258,7 +258,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 docs/device-display-adaptation-20261227/run_scoped_android.py memo-viewer-restoration
+          python3 docs/device-display-adaptation-20261227/run_final_regression.py
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
