@@ -15,7 +15,7 @@ jobs:
         with:
           repository: obermot/NDE-framework
           ref: 66059e842a4fcd6872a80c2fae895038d7e47078
-          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          token: ${{ secrets.NDE_SOURCE_TOKEN }}
           persist-credentials: false
           path: nde-private
       - name: Qualify bounded suites without public private-source logs
