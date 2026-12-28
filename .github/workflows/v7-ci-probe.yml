@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 17a9beb44de3a2cb15b453a78dbc6637a180cd31
+      SOURCE_SHA: 37012d2435cf5c5c51ee596fde01e8dfaa1aca50
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 17a9beb44de3a2cb15b453a78dbc6637a180cd31
+          ref: 37012d2435cf5c5c51ee596fde01e8dfaa1aca50
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -270,7 +270,7 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git fetch --no-tags --depth=1 origin 61208c525d864023d8f8d14dd81bed94ecae7c98 a4942ac4ac0fae506d2abdf8ffdedc674edd162f f44898864742b12850051efb69276f7720a33ebe >"$RUNNER_TEMP/v7-reports/nde-history.log" 2>&1
           echo "Exact historical source objects available; guard unchanged."
-      - name: Verify adapted startup read isolation - 138 exact tests
+      - name: Verify adapted startup read isolation - 139 exact tests including common data guard
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
         continue-on-error: true
