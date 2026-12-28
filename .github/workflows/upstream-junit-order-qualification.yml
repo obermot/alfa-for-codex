@@ -1,0 +1,88 @@
+name: Upstream JUnit 4 ordering qualification
+on:
+  push:
+    branches: [assistant/upstream-junit-order-20261228]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exercise built-in JUnit ordering on a public synthetic state leak
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 2 -o gradle.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
+          echo '20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  gradle.zip' | sha256sum -c -
+          unzip -q gradle.zip
+          mkdir -p order-fixture/src/test/java
+          cd order-fixture
+          echo "rootProject.name = 'junit-order-fixture'" >settings.gradle
+          cat >build.gradle <<'EOF'
+          plugins { id 'java' }
+          repositories { mavenCentral() }
+          dependencies { testImplementation 'junit:junit:4.13.2' }
+          test {
+              useJUnit()
+              include '**/OrderProbe.class'
+              testLogging { events 'passed', 'failed'; showStandardStreams = true }
+          }
+          EOF
+          cat >src/test/java/OrderProbe.java <<'EOF'
+          import java.util.*;
+          import org.junit.*;
+          import org.junit.runner.*;
+          import org.junit.runner.manipulation.Ordering;
+          import static org.junit.Assert.*;
+          public class OrderProbe {
+              public static class Fixture {
+                  static boolean dirty, cleanup;
+                  static final List<String> order = new ArrayList<>();
+                  @Test public void polluter() { order.add("polluter"); dirty = true; }
+                  @Test public void victim() { order.add("victim"); assertFalse(dirty); }
+                  @After public void teardown() { if (cleanup) dirty = false; }
+              }
+              private static String trial(long seed, boolean cleanup) {
+                  Fixture.order.clear(); Fixture.dirty = false; Fixture.cleanup = cleanup;
+                  Result result = new JUnitCore().run(Request.aClass(Fixture.class)
+                      .orderWith(Ordering.shuffledBy(new Random(seed))));
+                  assertEquals(2, result.getRunCount());
+                  assertEquals(0, result.getIgnoreCount());
+                  assertEquals(2, new HashSet<>(Fixture.order).size());
+                  boolean polluterFirst = Fixture.order.get(0).equals("polluter");
+                  int expected = !cleanup && polluterFirst ? 1 : 0;
+                  assertEquals(expected, result.getFailureCount());
+                  return String.join(",", Fixture.order) + ":" + result.getFailureCount();
+              }
+              @Test public void upstreamSeededOrderingAndCleanupControls() {
+                  Set<String> observed = new HashSet<>();
+                  for (long seed : new long[]{0,1,42,12345,4096,8192,65536,1000000}) {
+                      String first = trial(seed, false);
+                      assertEquals(first, trial(seed, false));
+                      String repaired = trial(seed, true);
+                      assertEquals(first.substring(0, first.lastIndexOf(':')) + ":0", repaired);
+                      observed.add(first);
+                      System.out.println("ORDER_CONTROL seed=" + seed + " original=" + first + " cleaned=" + repaired);
+                  }
+                  assertEquals(new HashSet<>(Arrays.asList("polluter,victim:1", "victim,polluter:0")), observed);
+                  System.out.println("UPSTREAM_JUNIT_ORDER PASS: both orders, reproducible seeds, cleanup controls");
+              }
+          }
+          EOF
+          "$RUNNER_TEMP/gradle-8.13/bin/gradle" --no-daemon --no-build-cache --rerun-tasks --console=plain test | tee qualification.log
+          grep -Fq 'UPSTREAM_JUNIT_ORDER PASS' qualification.log
+      - name: Preserve public synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-junit-order-synthetic-evidence
+          path: |
+            ${{ runner.temp }}/order-fixture/qualification.log
+            ${{ runner.temp }}/order-fixture/build/test-results/test/*.xml
+          retention-days: 30
+          if-no-files-found: warn
