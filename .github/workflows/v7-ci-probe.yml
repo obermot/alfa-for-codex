@@ -1,16 +1,16 @@
-name: Scoped Android verification - NO APK
+name: Upstream strict retry on historical real product - NO APK
 on:
   push:
     branches:
-      - assistant/rebuild-035-memo-commit-before
+      - assistant/upstream-real-retry-20261228
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: rebuild-035-memo-commit-before
-  cancel-in-progress: false
+  group: upstream-real-retry-20261228
+  queue: max
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -270,6 +270,47 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git fetch --no-tags --depth=1 origin 61208c525d864023d8f8d14dd81bed94ecae7c98 a4942ac4ac0fae506d2abdf8ffdedc674edd162f f44898864742b12850051efb69276f7720a33ebe >"$RUNNER_TEMP/v7-reports/nde-history.log" 2>&1
           echo "Exact historical source objects available; guard unchanged."
+      - name: Configure official strict retry in external Gradle init script
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cat >"$RUNNER_TEMP/nde-retry-prefix.gradle" <<'GRADLE'
+          initscript {
+              repositories { gradlePluginPortal() }
+              dependencies {
+                  classpath 'org.gradle.test-retry:org.gradle.test-retry.gradle.plugin:1.6.6'
+              }
+          }
+          gradle.beforeProject { p ->
+              if (p.path == ':app') {
+                  p.pluginManager.apply(org.gradle.testretry.TestRetryPlugin)
+                  p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { t ->
+                      t.ignoreFailures = false
+                      t.extensions.getByName('retry').maxRetries.set(1)
+                      t.extensions.getByName('retry').maxFailures.set(5)
+                      t.extensions.getByName('retry').failOnPassedAfterRetry.set(true)
+                      t.extensions.getByName('retry').failOnSkippedAfterRetry.set(true)
+                      t.reports.junitXml.mergeReruns.set(true)
+                      t.outputs.upToDateWhen { false }
+                      t.outputs.doNotCacheIf('Diagnostic retry requires fresh execution') { true }
+                      t.doFirst {
+                          def retry = t.extensions.getByName('retry')
+                          assert !t.ignoreFailures
+                          assert retry.maxRetries.get() == 1
+                          assert retry.maxFailures.get() == 5
+                          assert retry.failOnPassedAfterRetry.get()
+                          assert retry.failOnSkippedAfterRetry.get()
+                          assert t.reports.junitXml.mergeReruns.get()
+                          logger.lifecycle('NDE_UPSTREAM_STRICT_RETRY_CONFIG_VERIFIED')
+                      }
+                  }
+              }
+          }
+          GRADLE
+          cat "$RUNNER_TEMP/v7-ksp.init.gradle" >>"$RUNNER_TEMP/nde-retry-prefix.gradle"
+          mv "$RUNNER_TEMP/nde-retry-prefix.gradle" "$RUNNER_TEMP/v7-ksp.init.gradle"
+          cp "$RUNNER_TEMP/v7-ksp.init.gradle" "$RUNNER_TEMP/v7-reports/upstream-retry.init.gradle"
       - name: Verify memo commit boundary and protected controls - 19 exact tests
         id: regression
         if: steps.integrity.outcome == 'success' && steps.derived.outcome == 'success'
@@ -279,6 +320,34 @@ jobs:
           set -euo pipefail
           umask 077
           python3 docs/rebuild-035-038/run_memo_commit_alpha.py
+      - name: Observe strict retry without converting failure to admission
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          from pathlib import Path
+          import os,xml.etree.ElementTree as ET
+          p=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
+          log=p/'memo-commit-gradle.log'
+          raw=p/'gradle-exit.txt'
+          if not log.is_file() or not raw.is_file():
+              print('UPSTREAM_REAL_RETRY BLOCKED missing execution evidence')
+              raise SystemExit(1)
+          configured='NDE_UPSTREAM_STRICT_RETRY_CONFIG_VERIFIED' in log.read_text(errors='replace')
+          rc=int(raw.read_text().strip())
+          files=sorted((p/'memo-commit-app').glob('TEST-*.xml'))
+          tags={k:0 for k in ('failure','error','flakyFailure','rerunFailure','flakyError','rerunError')}
+          for f in files:
+              root=ET.parse(f).getroot()
+              for k in tags: tags[k]+=len(list(root.iter(k)))
+          print('UPSTREAM_REAL_RETRY configured',configured,'gradle_exit',rc,'xml_files',len(files),'outcome_tags',tags)
+          if not configured or not files or rc==0 or not any(tags[k] for k in ('flakyFailure','rerunFailure','flakyError','rerunError')):
+              print('UPSTREAM_REAL_RETRY NOT_QUALIFIED')
+              raise SystemExit(1)
+          print('UPSTREAM_REAL_RETRY OBSERVED_FAIL_RETRY; historical baseline remains rejected')
+          PY
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
@@ -346,3 +415,15 @@ jobs:
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
+
+  admission:
+    if: ${{ always() }}
+    needs: [verify]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require actual success of verification
+        env:
+          RESULT: ${{ needs.verify.result }}
+        run: |
+          echo "NDE_ADMISSION observed=$RESULT"
+          test "$RESULT" = success
