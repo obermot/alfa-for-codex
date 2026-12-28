@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      SOURCE_SHA: 0bee59933c4e4020638e8eab226816dc899052e3
+      SOURCE_SHA: 48033d7dfda78f1233e5055a3c76ccad034c727f
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 0bee59933c4e4020638e8eab226816dc899052e3
+          ref: 48033d7dfda78f1233e5055a3c76ccad034c727f
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -258,7 +258,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 docs/device-display-adaptation-20261227/run_scoped_android.py overlay-safe-frame
+          python3 docs/device-display-adaptation-20261227/run_scoped_android.py critical-label-audit
       - name: Verify frozen checkout and no APK
         if: always()
         shell: bash
