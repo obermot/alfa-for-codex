@@ -1,13 +1,13 @@
 name: NDE exact original artifact retention copy
 on:
   push:
-    branches: [assistant/nde-artifact-retention-20261228]
+    branches: [assistant/nde-regression-evidence-retention-20261228]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: nde-artifact-retention-20261228
+  group: nde-regression-evidence-retention-20261228
   queue: max
 jobs:
   preserve:
@@ -24,15 +24,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/nde-retention"
           cd "$RUNNER_TEMP/nde-retention"
           cat > SHA256SUMS <<'SUMS'
-          ec20c1d2058fe4cb73f7eb590bc5f230f7c5c78001dc2e17d005e5e939537497  artifact-18055764003.zip
-          a9377a12545c9a666e2ee3634e37e1fdf416f02b644d3318b8952325a660df42  artifact-18061533123.zip
-          ee807a75e40356a7e8cfd0d339eaa252253e6baf624bd1f273852b897524f5ad  artifact-18065505376.zip
-          73740e2e487f976f45e1c34dbd39cdac670587ff9315109acf3fe9d9604b382e  artifact-18062909588.zip
-          abbc4fc877625a28df0d5eef6df9ea64a5849cde57ab5359bd864ad5108b9802  artifact-18069580637.zip
-          b42a3b255471324bf6384d05c4c6dc2aad151846c5685611806aa6ad7336c538  artifact-18069575611.zip
-          d5c476649ca405334faecadf6496e74653bb67d3fc74ceef9c0ef003ef50322f  artifact-18068802492.zip
-          c56fa78e29519111d1e930e759b67ecff755775dd4ef04a32582911b47814cf0  artifact-18073201604.zip
-          ca75e316da3381eaf0e01969a2fd5e9aad8aeeb7bd6e4a8fff338864d46ee327  artifact-18072618729.zip
+          7b4d25378a7a59eee4a42993470601555c29f8405641eabc1bb28f8c979ec231  artifact-18038015695.zip
+          a39a69befd35fa3d3a2c509042afcf381819de4ed4ecea48a1601bb8bff44ed7  artifact-18032044515.zip
+          dd892897a31c0226fed7f3e34c64a06fa67aa2336afbdb5d1d05ee77104ee195  artifact-18052893798.zip
+          58db345763c2919c614de9e7373f42fe16aabb2544d3fcd25628a52b2c9c8c39  artifact-18057510688.zip
           SUMS
           while read -r digest filename; do
             id="${filename#artifact-}"
@@ -46,13 +41,13 @@ jobs:
             printf '%s  %s\n' "$digest" "$filename" | sha256sum --check --strict
             unzip -tq "$filename" >/dev/null
           done < SHA256SUMS
-          test "$(find . -maxdepth 1 -type f -name 'artifact-*.zip' | wc -l)" = 9
-          echo "NDE_RETENTION_INPUT PASS 9/9 exact original ZIPs"
+          test "$(find . -maxdepth 1 -type f -name 'artifact-*.zip' | wc -l)" = 4
+          echo "NDE_RETENTION_INPUT PASS 4/4 exact original ZIPs"
       - name: Upload intact originals with maximum public retention
         id: archive
         uses: actions/upload-artifact@v4
         with:
-          name: nde-original-zip-retention-20261228
+          name: nde-regression-original-zip-retention-20261228
           path: ${{ runner.temp }}/nde-retention/
           if-no-files-found: error
           compression-level: 0
@@ -60,7 +55,7 @@ jobs:
       - name: Download new copy from GitHub and verify all original bytes
         uses: actions/download-artifact@v4
         with:
-          name: nde-original-zip-retention-20261228
+          name: nde-regression-original-zip-retention-20261228
           path: ${{ runner.temp }}/nde-retention-readback
       - name: Verify readback
         shell: bash
@@ -69,7 +64,7 @@ jobs:
           cd "$RUNNER_TEMP/nde-retention-readback"
           cmp SHA256SUMS "$RUNNER_TEMP/nde-retention/SHA256SUMS"
           sha256sum --check --strict SHA256SUMS
-          test "$(find . -maxdepth 1 -type f -name 'artifact-*.zip' | wc -l)" = 9
+          test "$(find . -maxdepth 1 -type f -name 'artifact-*.zip' | wc -l)" = 4
           for f in artifact-*.zip; do unzip -tq "$f" >/dev/null; done
-          echo "NDE_RETENTION_READBACK PASS 9/9"
+          echo "NDE_RETENTION_READBACK PASS 4/4"
           echo "NDE_RETENTION_ARTIFACT_ID ${{ steps.archive.outputs.artifact-id }}"
