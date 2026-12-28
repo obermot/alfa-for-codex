@@ -35,20 +35,68 @@ jobs:
           test "$(git -C "$ROOT" rev-parse HEAD)" = 0a9cde8529445b04871503370df12229d3567906
           cp "$ROOT/downloads/Nezabudka-0.1.37-test.apk" "$OUT/137.apk"
           cp "$ROOT/docs/releases/0.1.36/upgrade-input/Nezabudka-036-from-037(1).zst" "$OUT/036.zst"
-          test "$(sha256sum "$OUT/137.apk" | cut -d' ' -f1)" = 34e7fddd4122a7f88445e980d57428a7dc1312a3caa0649e5cf7d1f8b165d825
-          test "$(sha256sum "$OUT/036.zst" | cut -d' ' -f1)" = c89007727fc0dc1d69ef84e549a36ebe94674aeff2bd78dbca5ca46c6144ea5c
+          check_hash() {
+            local file="$1" expected="$2" stage="$3"
+            if [ "$(sha256sum "$file" | cut -d' ' -f1)" != "$expected" ]; then echo "INPUT_CHECK_FAIL_$stage"; exit 1; fi
+            echo "INPUT_CHECK_PASS_$stage"
+          }
+          check_hash "$OUT/137.apk" 34e7fddd4122a7f88445e980d57428a7dc1312a3caa0649e5cf7d1f8b165d825 BASE
+          check_hash "$OUT/036.zst" c89007727fc0dc1d69ef84e549a36ebe94674aeff2bd78dbca5ca46c6144ea5c DELTA
           if ! command -v zstd >/dev/null; then sudo apt-get install -y zstd >/dev/null; fi
-          zstd -d --patch-from="$OUT/137.apk" "$OUT/036.zst" -o "$OUT/136.apk" >"$OUT/reconstruct.log" 2>&1
-          test "$(sha256sum "$OUT/136.apk" | cut -d' ' -f1)" = 30c3da49584b745128fe2727485572588edbd30e20a4ebb1d1a974bbe0d7a680
-          BT=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
-          test -x "$BT"
+          zstd --version
+          if ! zstd -d -M256MB --patch-from="$OUT/137.apk" "$OUT/036.zst" -o "$OUT/136.apk" >"$OUT/reconstruct.log" 2>&1; then
+            echo 'RECONSTRUCTION_FAILED'; tail -n 8 "$OUT/reconstruct.log"; exit 1
+          fi
+          check_hash "$OUT/136.apk" 30c3da49584b745128fe2727485572588edbd30e20a4ebb1d1a974bbe0d7a680 RESTORED
+          SDK="${ANDROID_HOME:?SDK path unavailable}"
+          BT="$SDK/build-tools/35.0.0"
+          if [ ! -x "$BT/apksigner" ] || [ ! -x "$BT/aapt" ]; then
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0' >"$OUT/build-tools-setup.log" 2>&1 || { echo SDK_BUILD_TOOLS_SETUP_FAILED; exit 1; }
+          fi
+          test -x "$BT/apksigner"
+          test -x "$BT/aapt"
+          echo 'BUILD_TOOLS_READY'
           for v in 136 137; do
-            "$BT" verify --print-certs "$OUT/$v.apk" >"$OUT/signature-$v.txt" 2>&1
-            grep -Fx 'Signer #1 certificate SHA-256 digest: b70ad07d42f80f9b6658b6a0f2148c9159211c1feb3600e85df9a47e934756a1' "$OUT/signature-$v.txt" >/dev/null
-            "${BT%/*}/aapt" dump badging "$OUT/$v.apk" >"$OUT/manifest-$v.txt" 2>&1
-            grep -F "package: name='com.nezabudka.preview' versionCode='$v'" "$OUT/manifest-$v.txt" >/dev/null
+            "$BT/apksigner" verify --print-certs "$OUT/$v.apk" >"$OUT/signature-$v.txt" 2>&1 || { echo "SIGNATURE_VERIFY_FAILED_$v"; exit 1; }
+            grep -Fx 'Signer #1 certificate SHA-256 digest: b70ad07d42f80f9b6658b6a0f2148c9159211c1feb3600e85df9a47e934756a1' "$OUT/signature-$v.txt" >/dev/null || { echo "CERTIFICATE_MISMATCH_$v"; exit 1; }
+            echo "SIGNATURE_PASS_$v"
+            "$BT/aapt" dump badging "$OUT/$v.apk" >"$OUT/manifest-$v.txt" 2>&1 || { echo "MANIFEST_READ_FAILED_$v"; exit 1; }
+            grep -F "package: name='com.nezabudka.preview' versionCode='$v'" "$OUT/manifest-$v.txt" >/dev/null || { echo "PACKAGE_VERSION_MISMATCH_$v"; exit 1; }
+            echo "PACKAGE_VERSION_PASS_$v"
           done
           echo 'EXACT_ORIGINAL_APKS_HASH_SIGNATURE_VERSION_PASS'
+      - name: Automatically archive verified original in private GitHub
+        env:
+          ARCHIVE_AUTH: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$GITHUB_WORKSPACE/private-input"
+          target=refs/heads/archive/signed-apks
+          expected=0a9cde8529445b04871503370df12229d3567906
+          dest=downloads/Nezabudka-0.1.36-test.apk
+          test "$(git -C "$ROOT" rev-parse HEAD)" = "$expected"
+          test "$(git -C "$ROOT" remote get-url origin)" = https://github.com/obermot/nezabudka-for-codex
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$ARCHIVE_AUTH" | base64 -w0)"
+          remote=$(git -C "$ROOT" ls-remote origin "$target" 2>/dev/null | cut -f1) || { echo ARCHIVE_READ_BLOCKED; exit 0; }
+          if [ "$remote" != "$expected" ]; then echo ARCHIVE_HEAD_CHANGED_NO_WRITE; exit 0; fi
+          if git -C "$ROOT" cat-file -e "HEAD:$dest" 2>/dev/null; then echo ARCHIVE_DEST_ALREADY_EXISTS_NO_WRITE; exit 0; fi
+          cp "$RUNNER_TEMP/upgrade-originals/136.apk" "$ROOT/$dest"
+          git -C "$ROOT" add --sparse -f -- "$dest"
+          test "$(git -C "$ROOT" diff --cached --name-only)" = "$dest"
+          git -C "$ROOT" -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Archive verified original 0.1.36 without rebuild [skip ci]' >"$RUNNER_TEMP/archive-commit.log" 2>&1
+          if ! git -C "$ROOT" push origin "HEAD:$target" >"$RUNNER_TEMP/archive-push.log" 2>&1; then
+            echo ARCHIVE_WRITE_BLOCKED_EXISTING_TOKEN_OR_REPO_POLICY
+            exit 0
+          fi
+          head=$(git -C "$ROOT" rev-parse HEAD)
+          git -C "$ROOT" fetch --no-tags origin "$target" >"$RUNNER_TEMP/archive-fetch.log" 2>&1 || { echo ARCHIVE_READBACK_BLOCKED; exit 0; }
+          test "$(git -C "$ROOT" rev-parse FETCH_HEAD)" = "$head"
+          test "$(git -C "$ROOT" show "FETCH_HEAD:$dest" | sha256sum | cut -d' ' -f1)" = 30c3da49584b745128fe2727485572588edbd30e20a4ebb1d1a974bbe0d7a680
+          echo "PRIVATE_ARCHIVE_READBACK_PASS commit=$head"
       - name: Start qualified stock emulator and perform actual update
         shell: bash
         run: |
