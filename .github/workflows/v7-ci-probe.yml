@@ -1,22 +1,22 @@
-name: Feedback 037 diagnostic data isolation - NO APK
+name: Diagnostic 037 repair reproduction - NO APK
 on:
   push:
     branches:
-      - assistant/feedback-037-20261228
+      - assistant/diag-037-repair-001
     paths:
       - .github/workflows/v7-ci-probe.yml
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: feedback-037-20261228
+  group: diag-037-repair-001
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      SOURCE_SHA: 7a7eb0dcb7a57fe187b333b91bc8a83edea6a2f5
+      SOURCE_SHA: dcc86c65ce28eb020802edf492a09309959f6969
     steps:
       - name: Restore pinned public dependency seed
         id: publicseed
@@ -133,7 +133,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 7a7eb0dcb7a57fe187b333b91bc8a83edea6a2f5
+          ref: dcc86c65ce28eb020802edf492a09309959f6969
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -225,7 +225,7 @@ jobs:
           sys.path.insert(0,'ci')
           from nde_junit_integrity import read_suite, identity_digest
           reports=Path(os.environ['RUNNER_TEMP'])/'v7-reports'
-          spec=json.loads(Path('docs/feedback-0.1.37-device-20261228/EXPECTED_DATA_ISOLATION_INVENTORY.json').read_text())
+          spec=json.loads(Path('docs/diagnostic-repair-037/EXPECTED.json').read_text())
           def fingerprint():
               paths=subprocess.check_output(['git','ls-files','-z','app/src','reminderdata/src','diagnostics/src','ci','settings.gradle.kts','build.gradle.kts','gradle.properties','app/build.gradle.kts']).decode().split('\0')
               return hashlib.sha256(json.dumps([(p,hashlib.sha256(Path(p).read_bytes()).hexdigest()) for p in sorted(filter(None,paths))],separators=(',',':')).encode()).hexdigest()
