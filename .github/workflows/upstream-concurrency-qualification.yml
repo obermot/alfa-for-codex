@@ -15,7 +15,7 @@ jobs:
       matrix:
         item: [one, two, three]
     concurrency:
-      group: nde-public-queue-qualification-${{ github.run_id }}
+      group: native-public-queue-qualification-${{ github.run_id }}
       queue: max
     steps:
       - name: Confirm scheduled execution
