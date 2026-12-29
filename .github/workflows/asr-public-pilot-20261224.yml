@@ -1,4 +1,4 @@
-name: NDE numeric route oracle - encrypted evidence only
+name: Historical numeric route verification - encrypted evidence only
 on:
   push:
     branches:
