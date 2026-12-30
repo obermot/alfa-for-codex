@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: obermot/nezabudka-for-codex
-          ref: 11a9fdafe2a5a0b4e4b9f155a0b6841b5797a7c3
+          ref: 7c9ccc87d9f64c86d7fb2c9e58b22d2f68892653
           token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -32,7 +32,7 @@ jobs:
         working-directory: source
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "11a9fdafe2a5a0b4e4b9f155a0b6841b5797a7c3"
+          test "$(git rev-parse HEAD)" = "7c9ccc87d9f64c86d7fb2c9e58b22d2f68892653"
           echo "SOURCE_SHA=$(git rev-parse HEAD)"
       - uses: actions/setup-java@v4
         with:
