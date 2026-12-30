@@ -71,8 +71,8 @@ jobs:
               }
           }
           GRADLE
-      - name: Full module regression, lint and debug APK build
-        id: gradle_run
+      - name: Unit tests and lint (without APK-producing tasks)
+        id: tests_lint
         working-directory: source
         shell: bash
         run: |
@@ -81,8 +81,19 @@ jobs:
             :app:testDebugUnitTest \
             :diagnostics:testDebugUnitTest \
             :reminderdata:testDebugUnitTest \
-            :app:lintDebug \
-            :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/nezabudka-gradle.log"
+            :app:lintDebug 2>&1 | tee "$RUNNER_TEMP/nezabudka-tests-lint.log"
+          result=${PIPESTATUS[0]}
+          echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+          exit "$result"
+      - name: APK build through the repository license gate
+        id: apk_build
+        if: always()
+        working-directory: source
+        shell: bash
+        run: |
+          set -uo pipefail
+          gradle --no-daemon --console=plain --max-workers=2 --no-build-cache --init-script "$RUNNER_TEMP/ksp.init.gradle" \
+            :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/nezabudka-apk-build.log"
           result=${PIPESTATUS[0]}
           echo "exit_code=$result" >> "$GITHUB_OUTPUT"
           exit "$result"
