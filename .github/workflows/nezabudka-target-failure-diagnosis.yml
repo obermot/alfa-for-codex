@@ -59,7 +59,7 @@ jobs:
           gradle.beforeSettings { settings ->
               settings.pluginManagement.resolutionStrategy.eachPlugin {
                   if (requested.id.id == 'com.google.devtools.ksp' && requested.version == '2.2.20-2.0.3') {
-                      useModule('com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.20-2.0.3')
+                      useModule('com.google.devtools.ksp:com.google.devtools.ksp.gradle.plugin:2.2.20-2.0.3')
                   }
               }
           }
