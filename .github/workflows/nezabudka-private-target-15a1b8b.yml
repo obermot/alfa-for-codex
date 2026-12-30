@@ -1,0 +1,125 @@
+name: Private Nezabudka target regression on public Alfa runner
+on:
+  push:
+    branches:
+      - assistant/private-nezabudka-15a1b8b-run-20261230
+    paths:
+      - .github/workflows/nezabudka-private-target-15a1b8b.yml
+permissions:
+  contents: read
+concurrency:
+  group: private-nezabudka-15a1b8b
+  cancel-in-progress: false
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout public runner configuration
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout exact private Nezabudka source
+        id: private_source
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/nezabudka-for-codex
+          ref: 15a1b8bf5b4990121ebd86f0bf4f97912b7dfccf
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify exact source revision
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "15a1b8bf5b4990121ebd86f0bf4f97912b7dfccf"
+          test -z "$(git status --porcelain)"
+          echo "SOURCE_SHA=$(git rev-parse HEAD)"
+          echo "SOURCE_TREE=$(git rev-parse HEAD^{tree})"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Install Android SDK 36 toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+          yes | sdkmanager --licenses >/dev/null
+          test -s "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+      - name: Configure existing KSP resolution workaround
+        shell: bash
+        run: |
+          cat >"$RUNNER_TEMP/ksp.init.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.resolutionStrategy.eachPlugin {
+                  if (requested.id.id == 'com.google.devtools.ksp' && requested.version == '2.2.20-2.0.3') {
+                      useModule('com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.20-2.0.3')
+                  }
+              }
+          }
+          GRADLE
+      - name: Full module regression, lint and debug APK build
+        id: gradle_run
+        working-directory: source
+        shell: bash
+        run: |
+          set -uo pipefail
+          gradle --no-daemon --console=plain --max-workers=2 --no-build-cache --continue --init-script "$RUNNER_TEMP/ksp.init.gradle" \
+            :app:testDebugUnitTest \
+            :diagnostics:testDebugUnitTest \
+            :reminderdata:testDebugUnitTest \
+            :app:lintDebug \
+            :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/nezabudka-gradle.log"
+          result=${PIPESTATUS[0]}
+          echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+          exit "$result"
+      - name: Verify generated APK without publishing it
+        if: always()
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -s "$apk" ]; then
+            echo "APK_NOT_CREATED"
+            exit 0
+          fi
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | head -n 1
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+          sha256sum "$apk"
+          echo "APK_VERIFIED_LOCALLY_NOT_UPLOADED"
+      - name: Summarize JUnit evidence
+        if: always()
+        working-directory: source
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          root=pathlib.Path('.')
+          modules=('app','diagnostics','reminderdata')
+          total={'tests':0,'failures':0,'errors':0,'skipped':0}
+          for module in modules:
+              counts={k:0 for k in total}
+              report_dir=root/module/'build/test-results/testDebugUnitTest'
+              for path in report_dir.glob('TEST-*.xml'):
+                  try:
+                      suite=ET.parse(path).getroot()
+                      cases=suite.findall('testcase')
+                      counts['tests'] += len(cases)
+                      for case in cases:
+                          for key,tag in (('failures','failure'),('errors','error'),('skipped','skipped')):
+                              if case.find(tag) is not None: counts[key]+=1
+                  except Exception as exc:
+                      print('UNREADABLE_REPORT',module,path,repr(exc))
+              print('MODULE',module,counts)
+              for key in total: total[key]+=counts[key]
+          print('AGGREGATE_JUNIT',total)
+          PY
