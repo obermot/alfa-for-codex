@@ -1,0 +1,102 @@
+name: Diagnose eight Nezabudka target test failures
+on:
+  push:
+    branches:
+      - assistant/private-nezabudka-15a1b8b-run-20261230
+    paths:
+      - .github/workflows/nezabudka-target-failure-diagnosis.yml
+permissions:
+  contents: read
+concurrency:
+  group: nezabudka-target-failure-diagnosis
+  cancel-in-progress: false
+jobs:
+  focused-diagnosis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout runner configuration
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout exact private source
+        uses: actions/checkout@v4
+        with:
+          repository: obermot/nezabudka-for-codex
+          ref: 15a1b8bf5b4990121ebd86f0bf4f97912b7dfccf
+          token: ${{ secrets.NEZABUDKA_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify source SHA
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "15a1b8bf5b4990121ebd86f0bf4f97912b7dfccf"
+          echo "SOURCE_SHA=$(git rev-parse HEAD)"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Install Android SDK 36
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
+          set +e
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          license_status=${PIPESTATUS[1]}
+          set -e
+          test "$license_status" -eq 0
+      - name: Configure KSP resolution
+        shell: bash
+        run: |
+          cat >"$RUNNER_TEMP/ksp.init.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.resolutionStrategy.eachPlugin {
+                  if (requested.id.id == 'com.google.devtools.ksp' && requested.version == '2.2.20-2.0.3') {
+                      useModule('com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.20-2.0.3')
+                  }
+              }
+          }
+          GRADLE
+      - name: Rerun only the eight failed test methods and print JUnit failure details
+        working-directory: source
+        shell: bash
+        run: |
+          set +e
+          gradle --no-daemon --console=plain --max-workers=2 --no-build-cache --init-script "$RUNNER_TEMP/ksp.init.gradle" \
+            :app:testDebugUnitTest \
+            --tests 'com.nezabudka.testharness.DiagnosticIsolatedRuntimeSelfTest.realIsolatedOperationsLeaveLivePrefsFilesAndAlarmsUntouched' \
+            --tests 'com.nezabudka.testharness.DiagnosticIsolatedRuntimeSelfTest.isolatedProbesPreservePopulatedProductionDatabaseNameAndUserSettings' \
+            --tests 'com.nezabudka.testharness.DiagnosticIsolatedRuntimeSelfTest.abandonedScratchIsCleanedWithoutTouchingLiveNamespace' \
+            --tests 'com.nezabudka.testharness.DiagnosticIsolatedSelfTestQualification.actualRestoreRoundTripUsesOnlyDisposableDatabaseAndPrivateNamespace' \
+            --tests 'com.nezabudka.testharness.FinalAssistantCoreIntegrationTest.uncertainMemoSelectionAndExactRefusalNeverOpenARecord' \
+            --tests 'com.nezabudka.testharness.FinalReminderServiceScheduleSafetyTest.voiceCancellationDuringLateReadLeavesEveryOperationUntouched' \
+            --tests 'com.nezabudka.testharness.FinalVoiceIntentIntegrationTest.recognizerNamedDatePersistsItsExactCalendarSlot' \
+            --tests 'com.nezabudka.testharness.FinalVoiceLifecycleTest.androidAdaptersAndLauncherUseTheGuardedExistingVoicePath' \
+            2>&1 | tee "$RUNNER_TEMP/focused-tests.log"
+          result=${PIPESTATUS[0]}
+          echo "FOCUSED_TEST_EXIT_CODE=$result"
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          root=pathlib.Path("app/build/test-results/testDebugUnitTest")
+          for path in sorted(root.glob("TEST-*.xml")):
+              try:
+                  suite=ET.parse(path).getroot()
+              except Exception as exc:
+                  print("UNREADABLE",path,repr(exc)); continue
+              for case in suite.findall("testcase"):
+                  failure=case.find("failure")
+                  error=case.find("error")
+                  if failure is not None or error is not None:
+                      item=failure if failure is not None else error
+                      print("\nFAILED_TEST",case.get("classname"),case.get("name"))
+                      print("MESSAGE",item.get("message",""))
+                      print("DETAIL",item.text or "")
+          PY
+          exit 0
