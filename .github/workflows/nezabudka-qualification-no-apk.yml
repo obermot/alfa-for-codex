@@ -246,3 +246,5 @@ jobs:
             exit 1
           fi
           echo "APK_NOT_REQUESTED_OR_CREATED"
+
+# One-shot trigger: the workflow is now present on the default branch.
