@@ -103,7 +103,87 @@ jobs:
           gradle --no-daemon --console=plain --max-workers=2 --no-build-cache \
             --init-script "$RUNNER_TEMP/ksp.init.gradle" --dry-run "${tasks[@]}" \
             2>&1 | tee "$RUNNER_TEMP/nezabudka-task-graph.log"
-          if grep -E '^:.*:(assemble|package|bundle)(Debug|Release)(AndroidTest)?$' "$RUNNER_TEMP/nezabudka-task-graph.log"; then
+          if grep -E '^:.*:(assemble(Debug|Release)(AndroidTest)?|package(Debug|Release)(Bundle)?|bundle(Debug|Release))([[:space:]]+SKIPPED)?
+            echo "Unexpected APK-producing task in qualification graph" >&2
+            exit 1
+          fi
+          echo "APK_PRODUCING_TASKS=NONE"
+
+      - name: Compile, run unit tests and lint (no APK tasks)
+        id: qualification
+        working-directory: source
+        shell: bash
+        run: |
+          set -uo pipefail
+          gradle --no-daemon --console=plain --max-workers=2 --no-build-cache --continue \
+            --init-script "$RUNNER_TEMP/ksp.init.gradle" \
+            :app:compileDebugKotlin \
+            :app:compileDebugUnitTestKotlin \
+            :diagnostics:compileDebugKotlin \
+            :reminderdata:compileDebugKotlin \
+            :app:testDebugUnitTest \
+            :diagnostics:testDebugUnitTest \
+            :reminderdata:testDebugUnitTest \
+            :app:lintDebug 2>&1 | tee "$RUNNER_TEMP/nezabudka-qualification.log"
+          result=${PIPESTATUS[0]}
+          echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+          exit "$result"
+
+      - name: Summarize JUnit evidence
+        if: always()
+        working-directory: source
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          total={k:0 for k in ('tests','failures','errors','skipped')}
+          for module in ('app','diagnostics','reminderdata'):
+              counts={k:0 for k in total}
+              report_dir=pathlib.Path(module)/'build/test-results/testDebugUnitTest'
+              for path in report_dir.glob('TEST-*.xml'):
+                  try:
+                      suite=ET.parse(path).getroot()
+                      cases=suite.findall('testcase')
+                      counts['tests'] += len(cases)
+                      for case in cases:
+                          for key,tag in (('failures','failure'),('errors','error'),('skipped','skipped')):
+                              if case.find(tag) is not None: counts[key]+=1
+                  except Exception as exc:
+                      print('UNREADABLE_REPORT',module,path,repr(exc))
+              print('MODULE',module,counts)
+              for key in total: total[key]+=counts[key]
+          print('AGGREGATE_JUNIT',total)
+          PY
+
+      - name: Confirm no APK was requested or exported
+        if: always()
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          if find app/build/outputs/apk -type f -name '*.apk' -print -quit 2>/dev/null | grep -q .; then
+            echo "Unexpected APK output exists" >&2
+            exit 1
+          fi
+          echo "APK_NOT_REQUESTED_OR_CREATED"
+
+      - name: Upload qualification evidence (no APK)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nezabudka-qualification-ecc6a5c
+          path: |
+            source/app/build/test-results/testDebugUnitTest/
+            source/diagnostics/build/test-results/testDebugUnitTest/
+            source/reminderdata/build/test-results/testDebugUnitTest/
+            source/app/build/reports/lint-results-debug.*
+            source/app/build/reports/lint-results-debug/
+            source/app/build/reports/lint-results-debug.html
+            ${{ runner.temp }}/nezabudka-task-graph.log
+            ${{ runner.temp }}/nezabudka-qualification.log
+          if-no-files-found: warn
+          retention-days: 14
+ "$RUNNER_TEMP/nezabudka-task-graph.log"; then
             echo "Unexpected APK-producing task in qualification graph" >&2
             exit 1
           fi
