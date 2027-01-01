@@ -103,7 +103,7 @@ jobs:
           gradle --no-daemon --console=plain --max-workers=2 --no-build-cache \
             --init-script "$RUNNER_TEMP/ksp.init.gradle" --dry-run "${tasks[@]}" \
             2>&1 | tee "$RUNNER_TEMP/nezabudka-task-graph.log"
-          if grep -E '^:.*:(assemble(Debug|Release)(AndroidTest)?|package(Debug|Release)(Bundle)?|bundle(Debug|Release))([[:space:]]+SKIPPED)?
+          if grep -E '^:.*:(assemble(Debug|Release)(AndroidTest)?|package(Debug|Release)(Bundle)?|bundle(Debug|Release))([[:space:]]+SKIPPED)?[[:space:]]*$
             echo "Unexpected APK-producing task in qualification graph" >&2
             exit 1
           fi
